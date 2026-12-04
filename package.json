@@ -2,15 +2,15 @@
   "name": "devlogstudio",
   "displayName": "DevLog Studio",
   "description": "Local-only activity tracking, automatic standups, and resume-context for developers.",
-  "version": "0.0.1",
+  "version": "0.1.1",
   "license": "SEE LICENSE IN LICENSE",
   "publisher": "asarthak2003",
   "engines": {
     "vscode": "^1.93.0"
   },
   "categories": [
-    "Other",
-    "Visualization"
+    "Visualization",
+    "Other"
   ],
   "keywords": [
     "productivity",
@@ -32,6 +32,102 @@
     }
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "devlogstudio",
+          "title": "DevLog Studio",
+          "icon": "media/devlog-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "devlogstudio": [
+        {
+          "id": "devlogstudio.timeline",
+          "name": "Timeline"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "devlogstudio.timeline",
+        "contents": "No activity recorded yet. Start coding — DevLog tracks locally.\n[Open Data Folder](command:devlogstudio.openDataFolder)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "devlogstudio.generateStandup",
+          "when": "view == devlogstudio.timeline",
+          "group": "navigation"
+        },
+        {
+          "command": "devlogstudio.refreshTimeline",
+          "when": "view == devlogstudio.timeline",
+          "group": "navigation"
+        },
+        {
+          "command": "devlogstudio.togglePause",
+          "when": "view == devlogstudio.timeline",
+          "group": "navigation"
+        },
+        {
+          "command": "devlogstudio.toggleShowAllProjects",
+          "when": "view == devlogstudio.timeline",
+          "group": "navigation"
+        },
+        {
+          "command": "devlogstudio.openDataFolder",
+          "when": "view == devlogstudio.timeline",
+          "group": "secondary"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "devlogstudio.copyRelativePath",
+          "when": "view == devlogstudio.timeline && viewItem == file",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "devlogstudio.revealInExplorer",
+          "when": "view == devlogstudio.timeline && viewItem == file",
+          "group": "1_actions@2"
+        },
+        {
+          "command": "devlogstudio.ignoreFile",
+          "when": "view == devlogstudio.timeline && viewItem == file",
+          "group": "2_ignore@1"
+        },
+        {
+          "command": "devlogstudio.ignoreFolder",
+          "when": "view == devlogstudio.timeline && viewItem == file",
+          "group": "2_ignore@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "devlogstudio.copyRelativePath",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.revealInExplorer",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.ignoreFile",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.ignoreFolder",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.openDeletedFileNotice",
+          "when": "false"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "devlogstudio.showLog",
@@ -67,6 +163,61 @@
         "command": "devlogstudio.flushNow",
         "title": "Flush Data to Disk Now",
         "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.refreshTimeline",
+        "title": "Refresh Timeline",
+        "category": "DevLog Studio",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "devlogstudio.toggleShowAllProjects",
+        "title": "Toggle Show All Projects",
+        "category": "DevLog Studio",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "devlogstudio.copyRelativePath",
+        "title": "Copy Relative Path",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.revealInExplorer",
+        "title": "Reveal in Explorer",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.ignoreFile",
+        "title": "Ignore This File",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.ignoreFolder",
+        "title": "Ignore This Folder",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.openDeletedFileNotice",
+        "title": "Deleted File Notice",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.openTimeline",
+        "title": "Open Timeline",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.generateStandup",
+        "title": "Generate Standup",
+        "category": "DevLog Studio",
+        "icon": "$(megaphone)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "devlogstudio.generateStandup",
+        "key": "ctrl+alt+s",
+        "mac": "cmd+alt+s"
       }
     ],
     "configuration": {
@@ -75,17 +226,26 @@
         "devlogstudio.retentionDays": {
           "type": "number",
           "default": 90,
-          "description": "Days of raw daily tracking data to retain before rolling up into monthly summaries."
+          "minimum": 1,
+          "scope": "window",
+          "description": "Days of raw daily tracking data to retain before rolling up into monthly summaries.",
+          "markdownDescription": "Days of raw daily tracking data to retain before rolling up into compressed monthly summaries (`summaries/<workspaceId>/YYYY-MM.json`). Minimum is `1` day."
         },
         "devlogstudio.idleTimeoutMinutes": {
           "type": "number",
           "default": 3,
-          "description": "Minutes of inactivity before pausing active time accumulation."
+          "minimum": 1,
+          "scope": "window",
+          "description": "Minutes of inactivity before pausing active time accumulation.",
+          "markdownDescription": "Minutes of user inactivity (no typing, mouse clicks, or editor interaction) before pausing active time accumulation. Default is `3` minutes."
         },
         "devlogstudio.sessionGapMinutes": {
           "type": "number",
           "default": 30,
-          "description": "Minutes of inactivity before splitting work into a new session."
+          "minimum": 5,
+          "scope": "window",
+          "description": "Minutes of inactivity before splitting work into a new session.",
+          "markdownDescription": "Minutes of continuous inactivity before splitting work intervals into a distinct new work session. Default is `30` minutes."
         },
         "devlogstudio.ignore": {
           "type": "array",
@@ -102,12 +262,51 @@
             "**/package-lock.json",
             "**/*.min.*"
           ],
-          "description": "Glob patterns of files and directories to ignore."
+          "scope": "resource",
+          "description": "Glob patterns of files and directories to ignore.",
+          "markdownDescription": "Glob patterns matched against workspace-relative file paths. Activity inside files or directories matching any pattern is completely excluded from tracking."
         },
         "devlogstudio.minTouchSeconds": {
           "type": "number",
           "default": 5,
-          "description": "Minimum seconds a file must be focused to count as touched if no edits were made."
+          "minimum": 1,
+          "scope": "resource",
+          "description": "Minimum seconds a file must be focused to count as touched if no edits were made.",
+          "markdownDescription": "Minimum duration (in seconds) a file must remain focused in an active text editor to count as a touched/viewed file if no direct edits or keystrokes occurred."
+        },
+        "devlogstudio.showAllProjects": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Show activity across all tracked workspaces in the Timeline sidebar.",
+          "markdownDescription": "When enabled (`true`), the Timeline sidebar groups activity by **Project** so you can browse all locally tracked workspaces. Default is `false` (current workspace only)."
+        },
+        "devlogstudio.standup.defaultFormat": {
+          "type": "string",
+          "enum": [
+            "markdown",
+            "plain",
+            "slack"
+          ],
+          "default": "markdown",
+          "scope": "window",
+          "description": "Default output format for generated standup summaries.",
+          "markdownDescription": "Default output format pre-selected when running **Generate Standup**: `markdown`, `plain`, or `slack`."
+        },
+        "devlogstudio.standup.maxFiles": {
+          "type": "number",
+          "default": 8,
+          "minimum": 1,
+          "scope": "window",
+          "description": "Maximum number of top files or collapsed folders to list per project in standup summaries.",
+          "markdownDescription": "Maximum number of top files or collapsed folder groups listed under **Main files** per project in generated standups. Default is `8`."
+        },
+        "devlogstudio.standup.template": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "description": "Optional custom template for standup summaries.",
+          "markdownDescription": "Optional custom template string for **Generate Standup**. Supports `{date}`, `{project}`, `{branch}`, `{files}`, `{functions}`, `{commits}`, `{activeTime}`, `{sessions}`, `{linesAdded}`, and `{linesRemoved}`. Leave empty to use the built-in formatters."
         }
       }
     }

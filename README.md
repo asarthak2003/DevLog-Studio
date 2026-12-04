@@ -97,6 +97,10 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | `devlogstudio.retentionDays` | `number` | `90` | Days of raw daily logs to retain before rolling up into monthly summaries. |
 | `devlogstudio.ignore` | `array` | `[...defaults]` | Glob patterns for files and directories that should never be tracked. |
 | `devlogstudio.minTouchSeconds` | `number` | `5` | Minimum seconds a file must remain focused to count as touched if no edits were made. |
+| `devlogstudio.showAllProjects` | `boolean` | `false` | Group Timeline sidebar activity by Project across all tracked workspaces. |
+| `devlogstudio.standup.defaultFormat` | `string` | `"markdown"` | Default output format (`markdown`, `plain`, or `slack`) for Generate Standup. |
+| `devlogstudio.standup.maxFiles` | `number` | `8` | Maximum top files or collapsed folder groups listed per project in standups. |
+| `devlogstudio.standup.template` | `string` | `""` | Optional custom template with `{date}`, `{project}`, `{activeTime}`, `{files}`, etc. |
 
 *Default ignore patterns:*
 `**/node_modules/**`, `**/.git/**`, `**/dist/**`, `**/out/**`, `**/build/**`, `**/*.lock`, `**/package-lock.json`, `**/*.min.*`.
@@ -110,9 +114,9 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | **1** | **Foundation & Setup:** High-performance esbuild bundle and structured logging | **Available** |
 | **2** | **Activity Capture Engine:** In-memory heartbeat active-time calculation, idle detection, and edit metrics | **Available** |
 | **3** | **Local Storage:** Atomic write-behind disk persistence, schema versioning, and retention roll-ups | **Available** |
-| **4** | **Timeline Sidebar:** Dedicated Activity Bar tree view (`Day -> Session -> File`) with live updates | *Coming Soon* |
-| **5** | **Standup Export & Status Bar (MVP):** One-click deterministic standup summary generator (Markdown/Slack) | *Coming Soon* |
-| **6** | **Symbol-Level Tracking:** Function and class attribution ("you edited `TokenStore.refresh`") | *Coming Soon* |
+| **4** | **Timeline Sidebar:** Dedicated Activity Bar tree view (`Day -> Session -> File`) with live updates | **Available** |
+| **5** | **Standup Export & Status Bar (MVP):** One-click deterministic standup summary generator (Markdown/Slack) | **Available** |
+| **6** | **Symbol-Level Tracking:** Function and class attribution ("you edited `TokenStore.refresh`") | *Next* |
 | **7** | **Git Integration:** Branch-partitioned sessions, commit events, and uncommitted changes list | *Coming Soon* |
 | **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | *Coming Soon* |
 | **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | *Coming Soon* |

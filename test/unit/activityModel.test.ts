@@ -88,4 +88,19 @@ describe('ActivityModel', () => {
     assert.equal(snapshot.sessions.length, 2);
     assert.ok(snapshot.files['src/app.ts']);
   });
+
+  it('resets in-memory state cleanly in-place via reset()', () => {
+    const model = new ActivityModel('test-workspace');
+    const t0 = Date.now();
+    model.startNewSession(t0);
+    model.recordEdit('src/a.ts', 5, 1, t0 + 100);
+    model.addActiveTime('src/a.ts', 2000, t0 + 200);
+    assert.equal(model.isDirty(), true);
+
+    model.reset(t0 + 500);
+    assert.equal(model.isDirty(), false);
+    assert.equal(model.getSessions().length, 0);
+    assert.equal(model.getAllFiles().size, 0);
+    assert.equal(model.getCurrentSession(), null);
+  });
 });

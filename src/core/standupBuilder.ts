@@ -1,2 +1,300 @@
-// Deterministic rule-based standup summary and report text generator.
-export {};
+import * as path from 'path';
+import { formatDuration } from '../util/time';
+import { DayLog, FileStats } from './types';
+
+export type StandupFormat = 'markdown' | 'plain' | 'slack';
+
+export interface ProjectDayLogs {
+  workspaceId: string;
+  projectName: string;
+  days: DayLog[];
+}
+
+export interface StandupOptions {
+  dateLabel: string;
+  minTouchSeconds: number;
+  maxFiles?: number;
+  format: StandupFormat;
+  template?: string;
+}
+
+export interface ProjectSummary {
+  projectName: string;
+  branches: string[];
+  activeMs: number;
+  sessions: number;
+  filesTouched: number;
+  linesAdded: number;
+  linesRemoved: number;
+  mainFiles: string[];
+  functions: string[];
+  commits: string[];
+}
+
+const DEFAULT_MAX_FILES = 8;
+const FOLDER_COLLAPSE_THRESHOLD = 4;
+const EDIT_WEIGHT_MS = 15_000;
+const TEMPLATE_PLACEHOLDERS = [
+  '{date}',
+  '{project}',
+  '{branch}',
+  '{files}',
+  '{functions}',
+  '{commits}',
+  '{activeTime}',
+  '{sessions}',
+  '{linesAdded}',
+  '{linesRemoved}',
+];
+
+/**
+ * Pure deterministic standup summary builder.
+ * Aggregates merged DayLogs per project, filters noise, collapses dense folders,
+ * and formats output as Markdown, Plain Text, Slack, or a custom template.
+ */
+export function buildStandupText(
+  projects: ProjectDayLogs[],
+  options: StandupOptions
+): string | null {
+  const summaries = projects
+    .map((p) => summarizeProject(p, options.minTouchSeconds, options.maxFiles ?? DEFAULT_MAX_FILES))
+    .filter((s): s is ProjectSummary => s !== null);
+
+  if (summaries.length === 0) {
+    return null;
+  }
+
+  const customTemplate = options.template?.trim();
+  if (customTemplate && TEMPLATE_PLACEHOLDERS.some((ph) => customTemplate.includes(ph))) {
+    return summaries
+      .map((s) => renderTemplate(customTemplate, s, options.dateLabel))
+      .join('\n\n');
+  }
+
+  switch (options.format) {
+    case 'slack':
+      return renderSlack(summaries, options.dateLabel);
+    case 'plain':
+      return renderPlain(summaries, options.dateLabel);
+    case 'markdown':
+    default:
+      return renderMarkdown(summaries, options.dateLabel);
+  }
+}
+
+export function summarizeProject(
+  project: ProjectDayLogs,
+  minTouchSeconds: number,
+  maxFiles: number = DEFAULT_MAX_FILES
+): ProjectSummary | null {
+  const minTouchMs = Math.max(0, minTouchSeconds) * 1000;
+  const mergedFiles = new Map<string, FileStats>();
+  const branchSet = new Set<string>();
+  const commitSet = new Set<string>();
+  let totalSessions = 0;
+
+  for (const day of project.days) {
+    totalSessions += day.sessions.length;
+    for (const session of day.sessions) {
+      if (session.branch) {
+        branchSet.add(session.branch);
+      }
+    }
+
+    for (const [relPath, stats] of Object.entries(day.files)) {
+      const existing = mergedFiles.get(relPath);
+      if (!existing) {
+        mergedFiles.set(relPath, {
+          ...stats,
+          symbols: stats.symbols ? { ...stats.symbols } : undefined,
+        });
+      } else {
+        existing.activeMs += stats.activeMs;
+        existing.editCount += stats.editCount;
+        existing.linesAdded += stats.linesAdded;
+        existing.linesRemoved += stats.linesRemoved;
+        existing.firstTouch = Math.min(existing.firstTouch, stats.firstTouch);
+        existing.lastTouch = Math.max(existing.lastTouch, stats.lastTouch);
+        if (stats.symbols) {
+          existing.symbols = existing.symbols || {};
+          for (const [symName, symStats] of Object.entries(stats.symbols)) {
+            const curSym = existing.symbols[symName];
+            if (!curSym) {
+              existing.symbols[symName] = { ...symStats };
+            } else {
+              curSym.edits += symStats.edits;
+              curSym.lastTouch = Math.max(curSym.lastTouch, symStats.lastTouch);
+            }
+          }
+        }
+      }
+    }
+
+    for (const evt of day.events || []) {
+      if (evt.type === 'commit' && typeof evt.message === 'string' && evt.message.trim()) {
+        commitSet.add(evt.message.trim());
+      }
+    }
+  }
+
+  // Filter out noise: files under minTouchSeconds with no edits
+  const meaningfulFiles: Array<{ relPath: string; stats: FileStats; score: number }> = [];
+  let totalActiveMs = 0;
+  let totalLinesAdded = 0;
+  let totalLinesRemoved = 0;
+
+  for (const [relPath, stats] of mergedFiles.entries()) {
+    if (stats.editCount === 0 && stats.activeMs < minTouchMs) {
+      continue;
+    }
+    totalActiveMs += stats.activeMs;
+    totalLinesAdded += stats.linesAdded;
+    totalLinesRemoved += stats.linesRemoved;
+    meaningfulFiles.push({
+      relPath: relPath.replace(/\\/g, '/'),
+      stats,
+      score: stats.activeMs + stats.editCount * EDIT_WEIGHT_MS,
+    });
+  }
+
+  if (meaningfulFiles.length === 0 && totalSessions === 0 && commitSet.size === 0) {
+    return null;
+  }
+
+  // Collapse folders with >= 4 files
+  const folderGroups = new Map<string, Array<{ relPath: string; score: number }>>();
+  for (const f of meaningfulFiles) {
+    const dir = path.posix.dirname(f.relPath);
+    const list = folderGroups.get(dir) || [];
+    list.push({ relPath: f.relPath, score: f.score });
+    folderGroups.set(dir, list);
+  }
+
+  const displayEntries: Array<{ label: string; score: number }> = [];
+  for (const [dir, items] of folderGroups.entries()) {
+    if (dir !== '.' && items.length >= FOLDER_COLLAPSE_THRESHOLD) {
+      const combinedScore = items.reduce((acc, item) => acc + item.score, 0);
+      displayEntries.push({
+        label: `${items.length} files in ${dir}`,
+        score: combinedScore,
+      });
+    } else {
+      for (const item of items) {
+        displayEntries.push({
+          label: item.relPath,
+          score: item.score,
+        });
+      }
+    }
+  }
+
+  displayEntries.sort((a, b) => b.score - a.score);
+  const mainFiles = displayEntries.slice(0, Math.max(1, maxFiles)).map((e) => e.label);
+
+  // Top 5 symbols (Phase 6)
+  const symbolEdits = new Map<string, number>();
+  for (const f of meaningfulFiles) {
+    if (f.stats.symbols) {
+      for (const [sym, symStats] of Object.entries(f.stats.symbols)) {
+        symbolEdits.set(sym, (symbolEdits.get(sym) || 0) + symStats.edits);
+      }
+    }
+  }
+  const functions = Array.from(symbolEdits.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([name]) => name);
+
+  return {
+    projectName: project.projectName,
+    branches: Array.from(branchSet),
+    activeMs: totalActiveMs,
+    sessions: totalSessions,
+    filesTouched: meaningfulFiles.length,
+    linesAdded: totalLinesAdded,
+    linesRemoved: totalLinesRemoved,
+    mainFiles,
+    functions,
+    commits: Array.from(commitSet),
+  };
+}
+
+function renderMarkdown(summaries: ProjectSummary[], dateLabel: string): string {
+  const lines: string[] = [`### Standup — ${dateLabel}`];
+  for (const s of summaries) {
+    const branchPart = s.branches.length > 0 ? ` (branch \`${s.branches.join(', ')}\`)` : '';
+    lines.push('');
+    lines.push(`**project: ${s.projectName}**${branchPart}`);
+    lines.push(
+      `- Worked ~${formatDuration(s.activeMs)} across ${s.sessions} ${s.sessions === 1 ? 'session' : 'sessions'} (+${s.linesAdded} −${s.linesRemoved} lines, ${s.filesTouched} ${s.filesTouched === 1 ? 'file' : 'files'})`
+    );
+    if (s.functions.length > 0) {
+      lines.push(`- Edited: ${s.functions.join(', ')}`);
+    }
+    if (s.mainFiles.length > 0) {
+      lines.push(`- Main files: ${s.mainFiles.join(', ')}`);
+    }
+    if (s.commits.length > 0) {
+      lines.push(`- Commits: ${s.commits.map((c) => `"${c}"`).join(', ')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function renderPlain(summaries: ProjectSummary[], dateLabel: string): string {
+  const lines: string[] = [`Standup — ${dateLabel}`];
+  for (const s of summaries) {
+    const branchPart = s.branches.length > 0 ? ` (branch ${s.branches.join(', ')})` : '';
+    lines.push('');
+    lines.push(`Project: ${s.projectName}${branchPart}`);
+    lines.push(
+      `- Worked ~${formatDuration(s.activeMs)} across ${s.sessions} ${s.sessions === 1 ? 'session' : 'sessions'} (+${s.linesAdded} -${s.linesRemoved} lines, ${s.filesTouched} ${s.filesTouched === 1 ? 'file' : 'files'})`
+    );
+    if (s.functions.length > 0) {
+      lines.push(`- Edited: ${s.functions.join(', ')}`);
+    }
+    if (s.mainFiles.length > 0) {
+      lines.push(`- Main files: ${s.mainFiles.join(', ')}`);
+    }
+    if (s.commits.length > 0) {
+      lines.push(`- Commits: ${s.commits.map((c) => `"${c}"`).join(', ')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function renderSlack(summaries: ProjectSummary[], dateLabel: string): string {
+  const lines: string[] = [`*Standup — ${dateLabel}*`];
+  for (const s of summaries) {
+    const branchPart = s.branches.length > 0 ? ` (branch \`${s.branches.join(', ')}\`)` : '';
+    lines.push('');
+    lines.push(`*project: ${s.projectName}*${branchPart}`);
+    lines.push(
+      `• Worked ~${formatDuration(s.activeMs)} across ${s.sessions} ${s.sessions === 1 ? 'session' : 'sessions'} (+${s.linesAdded} −${s.linesRemoved} lines, ${s.filesTouched} ${s.filesTouched === 1 ? 'file' : 'files'})`
+    );
+    if (s.functions.length > 0) {
+      lines.push(`• Edited: ${s.functions.map((f) => `\`${f}\``).join(', ')}`);
+    }
+    if (s.mainFiles.length > 0) {
+      lines.push(`• Main files: ${s.mainFiles.map((f) => `\`${f}\``).join(', ')}`);
+    }
+    if (s.commits.length > 0) {
+      lines.push(`• Commits: ${s.commits.map((c) => `"${c}"`).join(', ')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function renderTemplate(template: string, s: ProjectSummary, dateLabel: string): string {
+  return template
+    .replace(/\{date\}/g, dateLabel)
+    .replace(/\{project\}/g, s.projectName)
+    .replace(/\{branch\}/g, s.branches.join(', ') || 'none')
+    .replace(/\{files\}/g, s.mainFiles.join(', ') || 'none')
+    .replace(/\{functions\}/g, s.functions.join(', ') || 'none')
+    .replace(/\{commits\}/g, s.commits.map((c) => `"${c}"`).join(', ') || 'none')
+    .replace(/\{activeTime\}/g, formatDuration(s.activeMs))
+    .replace(/\{sessions\}/g, String(s.sessions))
+    .replace(/\{linesAdded\}/g, String(s.linesAdded))
+    .replace(/\{linesRemoved\}/g, String(s.linesRemoved));
+}

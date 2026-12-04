@@ -187,6 +187,18 @@ export class ActivityModel {
   }
 
   /**
+   * Clears all in-memory activity data for the current day/workspace in-place,
+   * preserving object references held by trackers and UI providers.
+   */
+  public reset(now = Date.now()): void {
+    this.dateString = new Date(now).toISOString().slice(0, 10);
+    this.files.clear();
+    this.sessions = [];
+    this.currentSession = null;
+    this.dirty = false;
+  }
+
+  /**
    * Midnight rollover: checks if current timestamp has crossed into a new date.
    * If crossed, returns rollover info so old day can be flushed and a fresh day started.
    */

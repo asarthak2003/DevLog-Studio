@@ -74,6 +74,40 @@ export class Store implements vscode.Disposable {
     await this.atomicWrite(indexUri, payload);
   }
 
+  public async listWorkspaces(): Promise<WorkspaceInfo[]> {
+    const map = new Map<string, WorkspaceInfo>();
+    const indexUri = vscode.Uri.joinPath(this.baseStorageUri, 'index.json');
+    try {
+      const bytes = await vscode.workspace.fs.readFile(indexUri);
+      const index = JSON.parse(Buffer.from(bytes).toString('utf-8')) as WorkspaceIndex;
+      for (const info of Object.values(index.workspaces || {})) {
+        map.set(info.id, info);
+      }
+    } catch {
+      // index.json may not exist yet
+    }
+
+    // Also discover any workspace folders on disk in data/ not present in index.json
+    try {
+      const dataRoot = vscode.Uri.joinPath(this.baseStorageUri, 'data');
+      const entries = await vscode.workspace.fs.readDirectory(dataRoot);
+      for (const [name, type] of entries) {
+        if (type === vscode.FileType.Directory && !map.has(name)) {
+          map.set(name, {
+            id: name,
+            name: name === 'no-workspace' ? '(No Workspace)' : `Workspace (${name})`,
+            folderPath: '',
+            lastSeen: 0,
+          });
+        }
+      }
+    } catch {
+      // data/ may not exist yet
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.lastSeen - a.lastSeen);
+  }
+
   private async atomicWrite(targetUri: vscode.Uri, bytes: Uint8Array): Promise<void> {
     const tmpUri = vscode.Uri.parse(`${targetUri.toString()}.tmp`);
     await vscode.workspace.fs.writeFile(tmpUri, bytes);
@@ -208,16 +242,32 @@ export class Store implements vscode.Disposable {
   }
 
   public async clearData(workspaceId?: string): Promise<void> {
+    const indexUri = vscode.Uri.joinPath(this.baseStorageUri, 'index.json');
+
     if (workspaceId) {
       const dataUri = vscode.Uri.joinPath(this.baseStorageUri, 'data', workspaceId);
       const summariesUri = vscode.Uri.joinPath(this.baseStorageUri, 'summaries', workspaceId);
       await this.deleteDirectorySafely(dataUri);
       await this.deleteDirectorySafely(summariesUri);
+
+      try {
+        const bytes = await vscode.workspace.fs.readFile(indexUri);
+        const index = JSON.parse(Buffer.from(bytes).toString('utf-8')) as WorkspaceIndex;
+        if (index.workspaces && index.workspaces[workspaceId]) {
+          delete index.workspaces[workspaceId];
+          await this.atomicWrite(indexUri, Buffer.from(JSON.stringify(index, null, 2), 'utf-8'));
+        }
+      } catch {
+        // index.json did not exist
+      }
     } else {
       const dataUri = vscode.Uri.joinPath(this.baseStorageUri, 'data');
       const summariesUri = vscode.Uri.joinPath(this.baseStorageUri, 'summaries');
       await this.deleteDirectorySafely(dataUri);
       await this.deleteDirectorySafely(summariesUri);
+      await vscode.workspace.fs.createDirectory(dataUri);
+      await vscode.workspace.fs.createDirectory(summariesUri);
+      await this.atomicWrite(indexUri, Buffer.from(JSON.stringify({ workspaces: {} }, null, 2), 'utf-8'));
     }
     this.isDirty = false;
   }
