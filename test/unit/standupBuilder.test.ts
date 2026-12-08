@@ -137,4 +137,58 @@ describe('standupBuilder', () => {
     );
     assert.equal(empty, null);
   });
+
+  it('lists top 5 edited symbols in standup output', () => {
+    const project: ProjectDayLogs = {
+      workspaceId: 'ws-1',
+      projectName: 'devlog',
+      days: [
+        makeDayLog('2026-12-08', {
+          files: {
+            'src/token.ts': {
+              activeMs: 120_000,
+              editCount: 10,
+              linesAdded: 30,
+              linesRemoved: 5,
+              firstTouch: 1,
+              lastTouch: 2,
+              symbols: {
+                'TokenStore.refresh': { kind: 'method', edits: 6, lastTouch: 2, lastKnownLine: 10 },
+                validateToken: { kind: 'function', edits: 4, lastTouch: 2, lastKnownLine: 30 },
+              },
+            },
+          },
+        }),
+      ],
+    };
+
+    const output = buildStandupText([project], {
+      dateLabel: 'Today',
+      minTouchSeconds: 5,
+      format: 'markdown',
+    });
+    assert.ok(output?.includes('Edited: TokenStore.refresh, validateToken'));
+  });
+
+  it('includes uncommitted files in progress when provided', () => {
+    const project: ProjectDayLogs = {
+      workspaceId: 'ws-1',
+      projectName: 'i2e',
+      days: [
+        makeDayLog('2026-12-08', {
+          files: {
+            'server.js': { activeMs: 60_000, editCount: 2, linesAdded: 5, linesRemoved: 1, firstTouch: 1, lastTouch: 2 },
+          },
+        }),
+      ],
+      uncommittedFiles: ['server.js', 'auth.js'],
+    };
+
+    const output = buildStandupText([project], {
+      dateLabel: 'Today',
+      minTouchSeconds: 5,
+      format: 'markdown',
+    });
+    assert.ok(output?.includes('Uncommitted in progress: server.js, auth.js'));
+  });
 });

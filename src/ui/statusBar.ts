@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
+import { GitTracker } from '../tracking/gitTracker';
 import { formatDuration } from '../util/time';
 import { getDayActiveMs } from './timelineProvider';
 
@@ -15,7 +16,10 @@ export class StatusBarController implements vscode.Disposable {
   private readonly timer: NodeJS.Timeout;
   private lastUpdatedAt = 0;
 
-  constructor(private readonly activityModel: ActivityModel) {
+  constructor(
+    private readonly activityModel: ActivityModel,
+    private readonly gitTracker?: GitTracker
+  ) {
     this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
     this.item.command = 'devlogstudio.openTimeline';
     this.update(true);
@@ -37,6 +41,8 @@ export class StatusBarController implements vscode.Disposable {
     const snapshot = this.activityModel.getSnapshot();
     const activeMs = getDayActiveMs(snapshot);
     const filesCount = Object.keys(snapshot.files).length;
+    const branch = this.gitTracker ? this.gitTracker.getCurrentBranch() : this.activityModel.getCurrentBranch();
+    const uncommittedCount = this.gitTracker ? this.gitTracker.getUncommittedTouchedFiles().length : 0;
 
     let totalEdits = 0;
     for (const stats of Object.values(snapshot.files)) {
@@ -47,17 +53,24 @@ export class StatusBarController implements vscode.Disposable {
       this.item.text = '$(debug-pause) Paused';
       this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else {
-      this.item.text = `$(history) ${formatDuration(activeMs)}`;
+      const dirtyDot = uncommittedCount > 0 ? ' $(circle-filled)' : '';
+      this.item.text = `$(history) ${formatDuration(activeMs)}${dirtyDot}`;
       this.item.backgroundColor = undefined;
     }
 
     const tooltip = new vscode.MarkdownString();
     tooltip.appendMarkdown(`**DevLog Studio**\n\n`);
     tooltip.appendMarkdown(`- Status: **${paused ? 'Paused' : 'Tracking'}**\n`);
+    if (branch) {
+      tooltip.appendMarkdown(`- Branch: \`${branch}\`\n`);
+    }
     tooltip.appendMarkdown(`- Active today: \`${formatDuration(activeMs)}\`\n`);
     tooltip.appendMarkdown(`- Files touched: \`${filesCount}\` · Edits: \`${totalEdits}\`\n`);
-    tooltip.appendMarkdown(`- Sessions: \`${snapshot.sessions.length}\`\n\n`);
-    tooltip.appendMarkdown(`*Click to open Timeline*`);
+    tooltip.appendMarkdown(`- Sessions: \`${snapshot.sessions.length}\`\n`);
+    if (uncommittedCount > 0) {
+      tooltip.appendMarkdown(`- Uncommitted touched files: \`${uncommittedCount}\`\n`);
+    }
+    tooltip.appendMarkdown(`\n*Click to open Timeline*`);
     this.item.tooltip = tooltip;
   }
 

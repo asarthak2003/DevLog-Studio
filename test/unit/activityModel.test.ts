@@ -103,4 +103,20 @@ describe('ActivityModel', () => {
     assert.equal(model.getAllFiles().size, 0);
     assert.equal(model.getCurrentSession(), null);
   });
+
+  it('does not split sessions on cross-repo switches, only on same-repo branch switches', () => {
+    const model = new ActivityModel('i2e-workspace');
+    const t0 = Date.now();
+    // Initial primary repo
+    assert.equal(model.setGitContext('uat', 'backend', t0, false), false);
+    assert.equal(model.getSessions().length, 1);
+
+    // Cross-repo file focus (frontend on main) -> should NOT split
+    assert.equal(model.setGitContext('main', 'frontend', t0 + 1000, false), false);
+    assert.equal(model.getSessions().length, 1);
+
+    // Same-repo branch switch (backend: uat -> feature/x) -> SHOULD split
+    assert.equal(model.setGitContext('feature/x', 'backend', t0 + 2000, true), true);
+    assert.equal(model.getSessions().length, 2);
+  });
 });

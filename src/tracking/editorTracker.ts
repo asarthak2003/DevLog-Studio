@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
 import { HeartbeatTracker } from '../core/heartbeat';
 import { IgnoreFilter } from '../core/ignore';
+import { GitTracker } from './gitTracker';
+import { SymbolTracker } from './symbolTracker';
 
 export class EditorTracker implements vscode.Disposable {
   private disposables: vscode.Disposable[] = [];
@@ -9,17 +11,23 @@ export class EditorTracker implements vscode.Disposable {
   private heartbeat: HeartbeatTracker;
   private ignoreFilter: IgnoreFilter;
   private onFlushRequest?: () => void;
+  private symbolTracker?: SymbolTracker;
+  private gitTracker?: GitTracker;
 
   constructor(
     model: ActivityModel,
     heartbeat: HeartbeatTracker,
     ignoreFilter: IgnoreFilter,
-    onFlushRequest?: () => void
+    onFlushRequest?: () => void,
+    symbolTracker?: SymbolTracker,
+    gitTracker?: GitTracker
   ) {
     this.model = model;
     this.heartbeat = heartbeat;
     this.ignoreFilter = ignoreFilter;
     this.onFlushRequest = onFlushRequest;
+    this.symbolTracker = symbolTracker;
+    this.gitTracker = gitTracker;
 
     this.registerListeners();
   }
@@ -37,9 +45,14 @@ export class EditorTracker implements vscode.Disposable {
     return relative;
   }
 
-  private processInteraction(file: string | null): void {
+  private processInteraction(file: string | null, uri?: vscode.Uri): void {
     if (!file || this.model.isTrackingPaused()) {
       return;
+    }
+
+    if (uri && this.gitTracker) {
+      const { branch, repoName } = this.gitTracker.getRepoForUri(uri);
+      this.model.setGitContext(branch, repoName);
     }
 
     const now = Date.now();
@@ -69,7 +82,7 @@ export class EditorTracker implements vscode.Disposable {
           return;
         }
         const file = this.getRelativePath(editor.document.uri);
-        this.processInteraction(file);
+        this.processInteraction(file, editor.document.uri);
       })
     );
 
@@ -80,7 +93,7 @@ export class EditorTracker implements vscode.Disposable {
         const file = this.getRelativePath(e.textEditor.document.uri);
         if (!file) return;
 
-        this.processInteraction(file);
+        this.processInteraction(file, e.textEditor.document.uri);
 
         if (e.selections.length > 0) {
           const primary = e.selections[0].active;
@@ -96,7 +109,7 @@ export class EditorTracker implements vscode.Disposable {
         const file = this.getRelativePath(e.textEditor.document.uri);
         if (!file) return;
 
-        this.processInteraction(file);
+        this.processInteraction(file, e.textEditor.document.uri);
 
         if (e.visibleRanges.length > 0) {
           const primary = e.visibleRanges[0];
@@ -138,7 +151,7 @@ export class EditorTracker implements vscode.Disposable {
         if (!file) return;
 
         const now = Date.now();
-        this.processInteraction(file);
+        this.processInteraction(file, e.document.uri);
 
         let linesAdded = 0;
         let linesRemoved = 0;
@@ -151,6 +164,7 @@ export class EditorTracker implements vscode.Disposable {
         }
 
         this.model.recordEdit(file, linesAdded, linesRemoved, now);
+        this.symbolTracker?.onEdit(e.document, e.contentChanges, file);
       })
     );
 
@@ -162,7 +176,7 @@ export class EditorTracker implements vscode.Disposable {
         if (!file) return;
 
         const now = Date.now();
-        this.processInteraction(file);
+        this.processInteraction(file, doc.uri);
         this.model.recordSave(file, now);
       })
     );
@@ -210,6 +224,10 @@ export class EditorTracker implements vscode.Disposable {
     });
 
     this.ignoreFilter.updatePatterns(ignorePatterns);
+
+    const symbolsEnabled = config.get<boolean>('symbols.enabled', true);
+    const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
+    this.symbolTracker?.updateConfig(symbolsEnabled, symbolsDebounceMs);
   }
 
   public dispose(): void {

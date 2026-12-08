@@ -1,9 +1,13 @@
-import { DayLog, FileStats, Session } from './types';
+import { DayLog, FileStats, Session, TimelineEvent } from './types';
 
 export class ActivityModel {
   private files: Map<string, FileStats> = new Map();
   private sessions: Session[] = [];
+  private events: TimelineEvent[] = [];
   private currentSession: Session | null = null;
+  private currentBranch?: string;
+  private currentRepo?: string;
+  private lastBranchByRepo: Map<string, string> = new Map();
   private isPaused = false;
   private dirty = false;
   private workspaceId: string;
@@ -45,19 +49,83 @@ export class ActivityModel {
       this.currentSession.end = now;
     }
 
+    const effectiveBranch = branch ?? this.currentBranch;
+    const effectiveRepo = repo ?? this.currentRepo;
+
     const session: Session = {
       id: `session_${now}_${Math.random().toString(36).substring(2, 8)}`,
       start: now,
       end: now,
       activeMs: 0,
-      branch,
-      repo,
+      branch: effectiveBranch,
+      repo: effectiveRepo,
+      files: [],
     };
 
     this.sessions.push(session);
     this.currentSession = session;
     this.dirty = true;
     return session;
+  }
+
+  public setGitContext(
+    branch?: string,
+    repo?: string,
+    now = Date.now(),
+    allowSessionSplit = false
+  ): boolean {
+    const repoKey = repo || '__default__';
+    const prevBranchForRepo = this.lastBranchByRepo.get(repoKey);
+
+    this.currentBranch = branch;
+    this.currentRepo = repo;
+    if (branch) {
+      this.lastBranchByRepo.set(repoKey, branch);
+    }
+
+    if (!this.currentSession) {
+      return false;
+    }
+
+    // First discovery: tag the existing session without splitting
+    if (!this.currentSession.branch && branch) {
+      this.currentSession.branch = branch;
+      if (repo) this.currentSession.repo = repo;
+      this.dirty = true;
+      return false;
+    }
+
+    // Actual same-repo branch switch: split into a new session only when explicitly triggered
+    if (allowSessionSplit && branch && prevBranchForRepo && prevBranchForRepo !== branch) {
+      this.startNewSession(now, branch, repo);
+      return true;
+    }
+
+    return false;
+  }
+
+  public getCurrentBranch(): string | undefined {
+    return this.currentBranch;
+  }
+
+  public recordEvent(event: TimelineEvent): void {
+    if (this.isPaused) return;
+    this.events.push(event);
+    this.dirty = true;
+  }
+
+  public getEvents(): TimelineEvent[] {
+    return this.events;
+  }
+
+  private addFileToCurrentSession(file: string): void {
+    if (!this.currentSession || !file) return;
+    if (!this.currentSession.files) {
+      this.currentSession.files = [];
+    }
+    if (!this.currentSession.files.includes(file)) {
+      this.currentSession.files.push(file);
+    }
   }
 
   public getCurrentSession(): Session | null {
@@ -85,6 +153,7 @@ export class ActivityModel {
     if (this.isPaused || !file) return;
     const stats = this.getOrCreateFileStats(file, now);
     stats.lastTouch = now;
+    this.addFileToCurrentSession(file);
     if (this.currentSession) {
       this.currentSession.end = now;
     }
@@ -96,6 +165,7 @@ export class ActivityModel {
     const stats = this.getOrCreateFileStats(file, now);
     stats.activeMs += ms;
     stats.lastTouch = now;
+    this.addFileToCurrentSession(file);
 
     if (this.currentSession) {
       this.currentSession.activeMs += ms;
@@ -111,6 +181,7 @@ export class ActivityModel {
     stats.linesAdded += added;
     stats.linesRemoved += removed;
     stats.lastTouch = now;
+    this.addFileToCurrentSession(file);
 
     if (this.currentSession) {
       this.currentSession.end = now;
@@ -122,8 +193,38 @@ export class ActivityModel {
     if (this.isPaused || !file) return;
     const stats = this.getOrCreateFileStats(file, now);
     stats.lastTouch = now;
+    this.addFileToCurrentSession(file);
     if (this.currentSession) {
       this.currentSession.end = now;
+    }
+    this.dirty = true;
+  }
+
+  public recordSymbolEdit(
+    file: string,
+    symbolPath: string,
+    kind: string,
+    count: number,
+    line: number,
+    now: number
+  ): void {
+    if (this.isPaused || !file || !symbolPath || count <= 0) return;
+    const stats = this.getOrCreateFileStats(file, now);
+    if (!stats.symbols) {
+      stats.symbols = {};
+    }
+    const existing = stats.symbols[symbolPath];
+    if (!existing) {
+      stats.symbols[symbolPath] = {
+        kind,
+        edits: count,
+        lastTouch: now,
+        lastKnownLine: line,
+      };
+    } else {
+      existing.edits += count;
+      existing.lastTouch = Math.max(existing.lastTouch, now);
+      existing.lastKnownLine = line;
     }
     this.dirty = true;
   }
@@ -181,7 +282,8 @@ export class ActivityModel {
     for (const [path, stats] of Object.entries(log.files || {})) {
       this.files.set(path, { ...stats });
     }
-    this.sessions = log.sessions ? log.sessions.map((s) => ({ ...s })) : [];
+    this.sessions = log.sessions ? log.sessions.map((s) => ({ ...s, files: s.files ? [...s.files] : undefined })) : [];
+    this.events = log.events ? log.events.map((e) => ({ ...e })) : [];
     this.currentSession = this.sessions.length > 0 ? this.sessions[this.sessions.length - 1] : null;
     this.dirty = false;
   }
@@ -194,6 +296,7 @@ export class ActivityModel {
     this.dateString = new Date(now).toISOString().slice(0, 10);
     this.files.clear();
     this.sessions = [];
+    this.events = [];
     this.currentSession = null;
     this.dirty = false;
   }
@@ -210,6 +313,7 @@ export class ActivityModel {
       // End current session at midnight and start fresh in the new day
       this.files.clear();
       this.sessions = [];
+      this.events = [];
       this.currentSession = null;
       this.startNewSession(now);
       this.dirty = true;
@@ -228,9 +332,9 @@ export class ActivityModel {
       schemaVersion: 1,
       workspaceId: this.workspaceId,
       date: this.dateString,
-      sessions: this.sessions.map((s) => ({ ...s })),
+      sessions: this.sessions.map((s) => ({ ...s, files: s.files ? [...s.files] : undefined })),
       files: filesRecord,
-      events: [],
+      events: this.events.map((e) => ({ ...e })),
     };
   }
 

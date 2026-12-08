@@ -7,11 +7,44 @@ Record of changes, enhancements, and milestones across versions of DevLog Studio
 ## [Unreleased]
 
 ### Planned
-- **Phase 6:** AST symbol-level attribution ("edited `TokenStore.refresh`" via document symbol providers).
-- **Phase 7:** Git branch-aware session grouping, commit events, and uncommitted changes tracker.
 - **Phase 8:** Session context resumption (reopening files at saved cursor lines) and private gutter notes.
 - **Phase 9:** Terminal command tracking with secret redaction, debug session metrics, and privacy auditing.
 - **Phase 10:** Hardening, comprehensive performance profiling, and dual distribution to VS Code Marketplace and Open VSX.
+
+---
+
+## [0.3.0] - 2026-12-08
+
+### Added
+- **Git Integration & Branch-Aware Sessions (Phase 7):**
+  - **Defensive Git API Consumer (`src/tracking/gitTracker.ts`, `src/types/git.d.ts`):** Integrates with VS Code's built-in `vscode.git` extension with 300ms state-change debouncing, multi-repo URI routing, and graceful `(no git)` fallback when Git is unavailable or disabled.
+  - **Pure State-Diff Engine (`src/core/gitStateDiff.ts`):** Detects branch switches, detached HEAD (`(detached @hash)`), and fast-forward single commits (`commit` events with short hash and subject) while ignoring noisy rebases/resets.
+  - **Branch-Partitioned Sessions (`src/core/activityModel.ts`):** Automatically splits sessions on branch switches, tracks per-session `files[]` lists, and records `commit` and `branchSwitch` timeline events.
+  - **Branch Grouping & Uncommitted Work View (`src/ui/timelineProvider.ts`, `src/ui/uncommittedProvider.ts`):** Added `Day → Branch → Session → File` grouping (configurable via `devlogstudio.timeline.groupBy`) with commit nodes, adaptive `RepoNode` grouping for multi-repo workspaces, `↑ N unpushed` indicators, `PR #...` merge formatting, and a dedicated **Uncommitted Work** view grouped by `repo (branch)`.
+  - **Multi-Repo & Push Detection (`src/core/gitStateDiff.ts`, `src/core/activityModel.ts`):** Added per-repo branch tracking (`lastBranchByRepo`) so cross-repo file switches never create phantom sessions, plus terminal `git push` detection (`HEAD.ahead > 0 → 0`) and clean `(no git)` fallback for non-Git folders.
+  - **Status Bar & Standup Integration (`src/ui/statusBar.ts`, `src/core/standupBuilder.ts`):** Displays active branch and uncommitted touched file indicator (`$(circle-filled)`) in the status bar, and lists branch commits plus uncommitted work in progress in standups.
+  - **Unit Tests:** Added `test/unit/gitStateDiff.test.ts` covering branch formatting, switch detection, fast-forward commits, and rebase filtering.
+
+---
+
+## [0.2.1] - 2026-12-06
+
+### Improved
+- **Timeline Symbol Readability (`src/ui/timelineProvider.ts`, `src/core/symbolResolver.ts`):**
+  - Fixed collapsible `FileNode`s rendering a folder icon by explicitly setting `ThemeIcon.File` and appending a compact `N sym` count to the file description.
+  - Added `formatSymbolDisplayLabel()` to strip redundant filename-matching prefixes (e.g. `ComplaintActionDialog.handleSubmit` → `handleSubmit`) in narrow sidebars while keeping the full path in the Markdown hover tooltip.
+  - Enabled resolution of depth-1 multi-line arrow functions/handlers inside top-level React functional components while continuing to ignore single-line local variables.
+
+---
+
+## [0.2.0] - 2026-12-06
+
+### Added
+- **Symbol-Level Tracking (Phase 6):**
+  - **Pure Symbol Resolver (`src/core/symbolResolver.ts`):** Maps edited lines to the deepest containing `DocumentSymbol` path (e.g., `TokenStore.refresh`) or flat `SymbolInformation` range, filters out noisy local variables/properties while keeping top-level constants, and shifts pending dirty lines on insertions/deletions.
+  - **Debounced Symbol Tracker (`src/tracking/symbolTracker.ts`):** Queries `vscode.executeDocumentSymbolProvider` per document after configurable quiet debounce (`devlogstudio.symbols.debounceMs`, default `1500ms`), caches results by `(uri, version)`, skips files over 20,000 lines, and caches missing-provider languages for 5 minutes.
+  - **Timeline Symbol Nodes & Click-to-Jump (`src/ui/timelineProvider.ts`):** Added expandable symbol children under `FileNode` showing edit counts and kind-specific `ThemeIcon`s; clicking re-resolves the symbol's live line via `devlogstudio.openSymbol` (falling back to `lastKnownLine`).
+  - **Settings & Unit Tests:** Added `devlogstudio.symbols.enabled` and `devlogstudio.symbols.debounceMs`, plus unit tests in `test/unit/symbolResolver.test.ts` and `test/unit/standupBuilder.test.ts`.
 
 ---
 

@@ -1,4 +1,4 @@
-import { DayLog, FileStats, Session } from '../core/types';
+import { DayLog, FileStats, Session, SymbolStats } from '../core/types';
 
 export interface ProjectNode {
   kind: 'project';
@@ -13,6 +13,40 @@ export interface DayNode {
   folderPath: string;
   date: string;
   log: DayLog;
+}
+
+export interface RepoNode {
+  kind: 'repo';
+  workspaceId: string;
+  folderPath: string;
+  date: string;
+  repoName: string;
+  branchLabel: string;
+  sessions: Session[];
+  commitCount: number;
+  log: DayLog;
+}
+
+export interface BranchNode {
+  kind: 'branch';
+  workspaceId: string;
+  folderPath: string;
+  date: string;
+  repoName?: string;
+  branch: string;
+  sessions: Session[];
+  commitCount: number;
+  log: DayLog;
+}
+
+export interface CommitNode {
+  kind: 'commit';
+  workspaceId: string;
+  date: string;
+  branch: string;
+  hash: string;
+  subject: string;
+  time: number;
 }
 
 export interface SessionNode {
@@ -35,6 +69,18 @@ export interface FileNode {
   deleted: boolean;
 }
 
+export interface SymbolNode {
+  kind: 'symbol';
+  workspaceId: string;
+  folderPath: string;
+  date: string;
+  sessionId: string;
+  relativePath: string;
+  symbolPath: string;
+  stats: SymbolStats;
+  deleted: boolean;
+}
+
 export interface MoreFilesNode {
   kind: 'moreFiles';
   workspaceId: string;
@@ -46,6 +92,10 @@ export interface MoreFilesNode {
 export type TimelineNode =
   | ProjectNode
   | DayNode
+  | RepoNode
+  | BranchNode
+  | CommitNode
   | SessionNode
   | FileNode
+  | SymbolNode
   | MoreFilesNode;

@@ -34,6 +34,7 @@ export interface Session {
   activeMs: number;
   branch?: string;
   repo?: string;
+  files?: string[];
 }
 
 export interface DayLog {
@@ -47,7 +48,7 @@ export interface DayLog {
 }
 
 export interface TimelineEvent {
-  type: 'commit' | 'terminal' | 'debug' | 'task' | 'branchSwitch';
+  type: 'commit' | 'push' | 'terminal' | 'debug' | 'task' | 'branchSwitch';
   time: number;
   [key: string]: unknown;
 }
