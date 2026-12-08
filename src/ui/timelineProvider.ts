@@ -2,10 +2,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
+import { formatCommitSubjectWithPR } from '../core/gitStateDiff';
+import { formatSymbolDisplayLabel } from '../core/symbolResolver';
 import { DayLog, FileStats, Session } from '../core/types';
 import { Store } from '../storage/store';
+import { GitTracker } from '../tracking/gitTracker';
 import { formatDayLabel, formatDuration, formatRange, getLocalDateString } from '../util/time';
-import { DayNode, FileNode, ProjectNode, SessionNode, TimelineNode } from './timelineNodes';
+import { BranchNode, CommitNode, DayNode, FileNode, ProjectNode, RepoNode, SessionNode, SymbolNode, TimelineNode } from './timelineNodes';
 
 const MAX_RECENT_DAYS = 7;
 const MAX_FILES_PER_SESSION = 50;
@@ -28,9 +31,18 @@ export function sortSessionFiles(
   log: DayLog
 ): Array<{ relativePath: string; stats: FileStats }> {
   const items: Array<{ relativePath: string; stats: FileStats }> = [];
-  for (const [relativePath, stats] of Object.entries(log.files)) {
-    if (stats.lastTouch >= session.start && stats.firstTouch <= session.end) {
-      items.push({ relativePath, stats });
+  if (session.files && session.files.length > 0) {
+    for (const relativePath of session.files) {
+      const stats = log.files[relativePath];
+      if (stats) {
+        items.push({ relativePath, stats });
+      }
+    }
+  } else {
+    for (const [relativePath, stats] of Object.entries(log.files)) {
+      if (stats.lastTouch >= session.start && stats.firstTouch <= session.end) {
+        items.push({ relativePath, stats });
+      }
     }
   }
   items.sort((a, b) => b.stats.activeMs - a.stats.activeMs);
@@ -46,12 +58,14 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
   private lastRefreshAt = 0;
   private pendingRefresh = false;
   private showAllProjects = false;
+  private groupBy: 'branch' | 'session' = 'branch';
 
   constructor(
     private readonly store: Store,
     private readonly activeWorkspaceId: string,
     private readonly activeWorkspaceFolder: string,
-    private readonly activeModel: ActivityModel
+    private readonly activeModel: ActivityModel,
+    private readonly gitTracker?: GitTracker
   ) {}
 
   public attachTreeView(treeView: vscode.TreeView<TimelineNode>): vscode.Disposable {
@@ -73,6 +87,11 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
 
   public isShowingAllProjects(): boolean {
     return this.showAllProjects;
+  }
+
+  public setGroupBy(groupBy: 'branch' | 'session'): void {
+    this.groupBy = groupBy;
+    this.refreshNow();
   }
 
   public scheduleRefresh(): void {
@@ -157,6 +176,53 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         return item;
       }
 
+      case 'repo': {
+        const totalMs = element.sessions.reduce((acc, s) => acc + getSessionActiveMs(s, element.log), 0);
+        const label = element.branchLabel ? `${element.repoName} (${element.branchLabel})` : element.repoName;
+        const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Expanded);
+        item.id = `day:${element.workspaceId}:${element.date}/repo:${element.repoName}`;
+        const ahead = this.gitTracker ? this.gitTracker.getRepoAheadCount(element.repoName) : 0;
+        const parts = [formatDuration(totalMs)];
+        if (ahead > 0) parts.push(`↑ ${ahead} unpushed`);
+        if (element.commitCount > 0) {
+          parts.push(`${element.commitCount} ${element.commitCount === 1 ? 'commit' : 'commits'}`);
+        }
+        item.description = parts.join(' · ');
+        item.iconPath = new vscode.ThemeIcon('repo');
+        item.contextValue = 'repo';
+        return item;
+      }
+
+      case 'branch': {
+        const totalMs = element.sessions.reduce((acc, s) => acc + getSessionActiveMs(s, element.log), 0);
+        const item = new vscode.TreeItem(
+          element.branch,
+          vscode.TreeItemCollapsibleState.Expanded
+        );
+        item.id = `day:${element.workspaceId}:${element.date}/repo:${element.repoName || '_'}/branch:${element.branch}`;
+        const ahead = this.gitTracker ? this.gitTracker.getRepoAheadCount(element.repoName, element.branch) : 0;
+        const parts = [formatDuration(totalMs)];
+        if (ahead > 0) parts.push(`↑ ${ahead} unpushed`);
+        if (element.commitCount > 0) {
+          parts.push(`${element.commitCount} ${element.commitCount === 1 ? 'commit' : 'commits'}`);
+        }
+        item.description = parts.join(' · ');
+        item.iconPath = new vscode.ThemeIcon('git-branch');
+        item.contextValue = 'branch';
+        return item;
+      }
+
+      case 'commit': {
+        const displaySubject = formatCommitSubjectWithPR(element.subject);
+        const item = new vscode.TreeItem(displaySubject, vscode.TreeItemCollapsibleState.None);
+        item.id = `day:${element.workspaceId}:${element.date}/branch:${element.branch}/commit:${element.hash}:${element.time}`;
+        item.description = element.hash;
+        item.iconPath = new vscode.ThemeIcon('git-commit');
+        item.contextValue = 'commit';
+        item.tooltip = `${element.subject} (${element.hash}) at ${new Date(element.time).toLocaleTimeString()}`;
+        return item;
+      }
+
       case 'session': {
         const range = formatRange(element.session.start, element.session.end);
         const activeMs = getSessionActiveMs(element.session, element.log);
@@ -165,7 +231,8 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
           vscode.TreeItemCollapsibleState.Expanded
         );
         item.id = `day:${element.workspaceId}:${element.date}/session:${element.session.id}`;
-        item.description = `(${formatDuration(activeMs)})`;
+        const branchHint = this.groupBy === 'session' && element.session.branch ? ` · ${element.session.branch}` : '';
+        item.description = `(${formatDuration(activeMs)})${branchHint}`;
         item.iconPath = new vscode.ThemeIcon('clock');
         item.contextValue = 'session';
         return item;
@@ -173,12 +240,20 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
 
       case 'file': {
         const fileName = path.basename(element.relativePath);
-        const item = new vscode.TreeItem(fileName, vscode.TreeItemCollapsibleState.None);
+        const symbolCount = element.stats.symbols ? Object.keys(element.stats.symbols).length : 0;
+        const hasSymbols = symbolCount > 0;
+        const item = new vscode.TreeItem(
+          fileName,
+          hasSymbols ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None
+        );
         item.id = `day:${element.workspaceId}:${element.date}/session:${element.sessionId}/file:${element.relativePath}`;
 
         const parts = [formatDuration(element.stats.activeMs)];
         if (element.stats.linesAdded > 0 || element.stats.linesRemoved > 0) {
           parts.push(`+${element.stats.linesAdded} −${element.stats.linesRemoved}`);
+        }
+        if (hasSymbols) {
+          parts.push(`${symbolCount} sym`);
         }
         if (element.deleted) {
           parts.unshift('(deleted)');
@@ -190,6 +265,10 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
           : element.relativePath;
         const fileUri = vscode.Uri.file(fullPath);
         item.resourceUri = fileUri;
+        if (hasSymbols) {
+          // Prevent VS Code from rendering a folder icon on collapsible file nodes
+          item.iconPath = vscode.ThemeIcon.File;
+        }
         item.contextValue = 'file';
 
         const tooltip = new vscode.MarkdownString();
@@ -213,6 +292,42 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
             command: 'vscode.open',
             title: 'Open File',
             arguments: [fileUri],
+          };
+        }
+        return item;
+      }
+
+      case 'symbol': {
+        const fileBaseNoExt = path.basename(
+          element.relativePath,
+          path.extname(element.relativePath)
+        );
+        const displayLabel = formatSymbolDisplayLabel(element.symbolPath, fileBaseNoExt);
+        const item = new vscode.TreeItem(displayLabel, vscode.TreeItemCollapsibleState.None);
+        item.id = `day:${element.workspaceId}:${element.date}/session:${element.sessionId}/file:${element.relativePath}/symbol:${element.symbolPath}`;
+        item.description = `${element.stats.edits} ${element.stats.edits === 1 ? 'edit' : 'edits'}`;
+        item.iconPath = new vscode.ThemeIcon(symbolIconId(element.stats.kind));
+        item.contextValue = 'symbol';
+        const symTooltip = new vscode.MarkdownString();
+        symTooltip.appendMarkdown(`**${element.symbolPath}**\n\n`);
+        symTooltip.appendMarkdown(`- Kind: \`${element.stats.kind}\`\n`);
+        symTooltip.appendMarkdown(`- Edits: \`${element.stats.edits}\``);
+        item.tooltip = symTooltip;
+
+        if (element.deleted) {
+          item.command = {
+            command: 'devlogstudio.openDeletedFileNotice',
+            title: 'File Deleted',
+            arguments: [element.relativePath],
+          };
+        } else {
+          const fullPath = element.folderPath
+            ? path.join(element.folderPath, element.relativePath)
+            : element.relativePath;
+          item.command = {
+            command: 'devlogstudio.openSymbol',
+            title: 'Open Symbol',
+            arguments: [vscode.Uri.file(fullPath), element.symbolPath, element.stats.lastKnownLine],
           };
         }
         return item;
@@ -251,6 +366,65 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
 
     if (element.kind === 'day') {
       const sessions = [...element.log.sessions].sort((a, b) => b.start - a.start);
+      if (sessions.length === 0) return [];
+
+      // Check if multiple distinct repos were active on this day (e.g., i2e -> backend, frontend)
+      const byRepo = new Map<string, Session[]>();
+      for (const s of sessions) {
+        const repoKey = s.repo || '(local)';
+        const list = byRepo.get(repoKey) || [];
+        list.push(s);
+        byRepo.set(repoKey, list);
+      }
+
+      if (this.groupBy === 'branch' && byRepo.size > 1) {
+        return Array.from(byRepo.entries()).map<RepoNode>(([repoName, repoSessions]) => {
+          const branches = new Set(repoSessions.map((s) => s.branch || '(no git)'));
+          const branchLabel = branches.size === 1 ? Array.from(branches)[0] : `${branches.size} branches`;
+          const commitCount = (element.log.events || []).filter(
+            (e) => e.type === 'commit' && (e.repo || '(local)') === repoName
+          ).length;
+          return {
+            kind: 'repo',
+            workspaceId: element.workspaceId,
+            folderPath: element.folderPath,
+            date: element.date,
+            repoName,
+            branchLabel,
+            sessions: repoSessions,
+            commitCount,
+            log: element.log,
+          };
+        });
+      }
+
+      const allNoGit = sessions.every((s) => !s.branch || s.branch === '(no git)');
+      if (this.groupBy === 'branch' && !allNoGit) {
+        const byBranch = new Map<string, Session[]>();
+        for (const s of sessions) {
+          const branch = s.branch || '(no git)';
+          const list = byBranch.get(branch) || [];
+          list.push(s);
+          byBranch.set(branch, list);
+        }
+        return Array.from(byBranch.entries()).map<BranchNode>(([branch, branchSessions]) => {
+          const commitCount = (element.log.events || []).filter(
+            (e) => e.type === 'commit' && (e.branch || '(no git)') === branch
+          ).length;
+          return {
+            kind: 'branch',
+            workspaceId: element.workspaceId,
+            folderPath: element.folderPath,
+            date: element.date,
+            repoName: branchSessions[0]?.repo,
+            branch,
+            sessions: branchSessions,
+            commitCount,
+            log: element.log,
+          };
+        });
+      }
+
       return sessions.map<SessionNode>((session) => ({
         kind: 'session',
         workspaceId: element.workspaceId,
@@ -259,6 +433,89 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         session,
         log: element.log,
       }));
+    }
+
+    if (element.kind === 'repo') {
+      const byBranch = new Map<string, Session[]>();
+      for (const s of element.sessions) {
+        const branch = s.branch || '(no git)';
+        const list = byBranch.get(branch) || [];
+        list.push(s);
+        byBranch.set(branch, list);
+      }
+
+      // Only nest a BranchNode inside RepoNode if multiple branches were used in that repo
+      if (byBranch.size > 1) {
+        return Array.from(byBranch.entries()).map<BranchNode>(([branch, branchSessions]) => {
+          const commitCount = (element.log.events || []).filter(
+            (e) =>
+              e.type === 'commit' &&
+              (e.repo || '(local)') === element.repoName &&
+              (e.branch || '(no git)') === branch
+          ).length;
+          return {
+            kind: 'branch',
+            workspaceId: element.workspaceId,
+            folderPath: element.folderPath,
+            date: element.date,
+            repoName: element.repoName,
+            branch,
+            sessions: branchSessions,
+            commitCount,
+            log: element.log,
+          };
+        });
+      }
+
+      const nodes: TimelineNode[] = element.sessions.map<SessionNode>((session) => ({
+        kind: 'session',
+        workspaceId: element.workspaceId,
+        folderPath: element.folderPath,
+        date: element.date,
+        session,
+        log: element.log,
+      }));
+      const commits = (element.log.events || [])
+        .filter((e) => e.type === 'commit' && (e.repo || '(local)') === element.repoName)
+        .sort((a, b) => b.time - a.time);
+      for (const c of commits) {
+        nodes.push({
+          kind: 'commit',
+          workspaceId: element.workspaceId,
+          date: element.date,
+          branch: typeof c.branch === 'string' ? c.branch : element.branchLabel,
+          hash: typeof c.hash === 'string' ? c.hash : '',
+          subject: typeof c.subject === 'string' ? c.subject : String(c.message || 'Commit'),
+          time: c.time,
+        } as CommitNode);
+      }
+      return nodes;
+    }
+
+    if (element.kind === 'branch') {
+      const nodes: TimelineNode[] = element.sessions.map<SessionNode>((session) => ({
+        kind: 'session',
+        workspaceId: element.workspaceId,
+        folderPath: element.folderPath,
+        date: element.date,
+        session,
+        log: element.log,
+      }));
+      const commits = (element.log.events || [])
+        .filter((e) => e.type === 'commit' && (e.branch || '(no git)') === element.branch)
+        .sort((a, b) => b.time - a.time);
+      for (const c of commits) {
+        nodes.push({
+          kind: 'commit',
+          workspaceId: element.workspaceId,
+          date: element.date,
+          branch: element.branch,
+          hash: typeof c.hash === 'string' ? c.hash : '',
+          subject: typeof c.subject === 'string' ? c.subject : String(c.message || 'Commit'),
+          time: c.time,
+        } as CommitNode);
+      }
+      return nodes;
     }
 
     if (element.kind === 'session') {
@@ -291,6 +548,23 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         });
       }
       return nodes;
+    }
+
+    if (element.kind === 'file') {
+      const symbolEntries = Object.entries(element.stats.symbols || {}).sort(
+        (a, b) => b[1].edits - a[1].edits
+      );
+      return symbolEntries.map<SymbolNode>(([symbolPath, stats]) => ({
+        kind: 'symbol',
+        workspaceId: element.workspaceId,
+        folderPath: element.folderPath,
+        date: element.date,
+        sessionId: element.sessionId,
+        relativePath: element.relativePath,
+        symbolPath,
+        stats,
+        deleted: element.deleted,
+      }));
     }
 
     return [];
@@ -350,5 +624,32 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
       this.throttleTimer = undefined;
     }
     this._onDidChangeTreeData.dispose();
+  }
+}
+
+function symbolIconId(kind: string): string {
+  switch (kind) {
+    case 'method':
+      return 'symbol-method';
+    case 'function':
+      return 'symbol-function';
+    case 'class':
+      return 'symbol-class';
+    case 'interface':
+      return 'symbol-interface';
+    case 'enum':
+      return 'symbol-enum';
+    case 'constructor':
+      return 'symbol-constructor';
+    case 'module':
+    case 'namespace':
+      return 'symbol-namespace';
+    case 'struct':
+      return 'symbol-struct';
+    case 'variable':
+    case 'constant':
+      return 'symbol-variable';
+    default:
+      return 'symbol-misc';
   }
 }

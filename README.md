@@ -101,6 +101,9 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | `devlogstudio.standup.defaultFormat` | `string` | `"markdown"` | Default output format (`markdown`, `plain`, or `slack`) for Generate Standup. |
 | `devlogstudio.standup.maxFiles` | `number` | `8` | Maximum top files or collapsed folder groups listed per project in standups. |
 | `devlogstudio.standup.template` | `string` | `""` | Optional custom template with `{date}`, `{project}`, `{activeTime}`, `{files}`, etc. |
+| `devlogstudio.symbols.enabled` | `boolean` | `true` | Attribute edits to containing functions, methods, and classes via document symbol providers. |
+| `devlogstudio.symbols.debounceMs` | `number` | `1500` | Debounce delay (ms) before querying document symbols after edits. |
+| `devlogstudio.timeline.groupBy` | `string` | `"branch"` | Group Timeline sessions by Git `branch` or display `session` nodes directly under each day. |
 
 *Default ignore patterns:*
 `**/node_modules/**`, `**/.git/**`, `**/dist/**`, `**/out/**`, `**/build/**`, `**/*.lock`, `**/package-lock.json`, `**/*.min.*`.
@@ -116,9 +119,9 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | **3** | **Local Storage:** Atomic write-behind disk persistence, schema versioning, and retention roll-ups | **Available** |
 | **4** | **Timeline Sidebar:** Dedicated Activity Bar tree view (`Day -> Session -> File`) with live updates | **Available** |
 | **5** | **Standup Export & Status Bar (MVP):** One-click deterministic standup summary generator (Markdown/Slack) | **Available** |
-| **6** | **Symbol-Level Tracking:** Function and class attribution ("you edited `TokenStore.refresh`") | *Next* |
-| **7** | **Git Integration:** Branch-partitioned sessions, commit events, and uncommitted changes list | *Coming Soon* |
-| **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | *Coming Soon* |
+| **6** | **Symbol-Level Tracking:** Function and class attribution ("you edited `TokenStore.refresh`") | **Available** |
+| **7** | **Git Integration:** Branch-partitioned sessions, commit events, and uncommitted changes list | **Available** |
+| **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | *Next* |
 | **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | *Coming Soon* |
 
 ---

@@ -3,14 +3,18 @@ import * as vscode from 'vscode';
 import { ActivityModel } from './core/activityModel';
 import { HeartbeatTracker } from './core/heartbeat';
 import { IgnoreFilter } from './core/ignore';
+import { AnySymbolLike, findSymbolLineByPath } from './core/symbolResolver';
 import { WorkspaceInfo } from './core/types';
 import { runGenerateStandup } from './features/standup';
 import { runRetentionJob } from './storage/retention';
 import { Store } from './storage/store';
 import { EditorTracker } from './tracking/editorTracker';
+import { GitTracker } from './tracking/gitTracker';
+import { SymbolTracker } from './tracking/symbolTracker';
 import { StatusBarController } from './ui/statusBar';
 import { FileNode } from './ui/timelineNodes';
 import { TimelineProvider } from './ui/timelineProvider';
+import { UncommittedProvider } from './ui/uncommittedProvider';
 import { logger } from './util/logger';
 import { getWorkspaceId } from './util/paths';
 
@@ -79,20 +83,55 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const ignoreFilter = new IgnoreFilter(ignorePatterns);
   const showAllProjects = config.get<boolean>('showAllProjects', false);
+  const showAllUncommitted = config.get<boolean>('uncommitted.showAll', false);
+  const timelineGroupBy = config.get<'branch' | 'session'>('timeline.groupBy', 'branch');
+  const symbolsEnabled = config.get<boolean>('symbols.enabled', true);
+  const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
 
-  // 7. Initialize Timeline Sidebar TreeView
-  const timelineProvider = new TimelineProvider(store, workspaceId, folderPath, activityModel);
+  // 7. Initialize GitTracker, Timeline Sidebar TreeView, Uncommitted Work View & Status Bar
+  const gitTracker = new GitTracker(activityModel, () => {
+    store?.markDirty();
+    timelineProvider.scheduleRefresh();
+    uncommittedProvider.refresh();
+    statusBar.update(true);
+  });
+  context.subscriptions.push(gitTracker);
+
+  const timelineProvider = new TimelineProvider(store, workspaceId, folderPath, activityModel, gitTracker);
   timelineProvider.setShowAllProjects(showAllProjects);
+  timelineProvider.setGroupBy(timelineGroupBy);
   const timelineView = vscode.window.createTreeView('devlogstudio.timeline', {
     treeDataProvider: timelineProvider,
     showCollapseAll: true,
   });
   context.subscriptions.push(timelineProvider, timelineView, timelineProvider.attachTreeView(timelineView));
 
-  const statusBar = new StatusBarController(activityModel);
+  const uncommittedProvider = new UncommittedProvider(gitTracker);
+  uncommittedProvider.setShowAll(showAllUncommitted);
+  const uncommittedView = vscode.window.createTreeView('devlogstudio.uncommitted', {
+    treeDataProvider: uncommittedProvider,
+    showCollapseAll: true,
+  });
+  context.subscriptions.push(uncommittedProvider, uncommittedView);
+
+  const statusBar = new StatusBarController(activityModel, gitTracker);
   context.subscriptions.push(statusBar);
 
-  // 8. Initialize tracking listeners with auto-flush & timeline/status bar refresh hook
+  // Start Git integration asynchronously without blocking activation
+  gitTracker.init().catch((err) => logger.warn('GitTracker init error', err));
+
+  // 8. Initialize symbol tracker & editor tracking listeners
+  const symbolTracker = new SymbolTracker(
+    activityModel,
+    { enabled: symbolsEnabled, debounceMs: symbolsDebounceMs },
+    () => {
+      store?.markDirty();
+      timelineProvider.scheduleRefresh();
+      statusBar?.update();
+    }
+  );
+  context.subscriptions.push(symbolTracker);
+
   const editorTracker = new EditorTracker(
     activityModel,
     heartbeatTracker,
@@ -101,8 +140,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       store?.markDirty();
       store?.flush().catch((err) => logger.warn('Immediate flush error', err));
       timelineProvider.scheduleRefresh();
-      statusBar.update();
-    }
+      uncommittedProvider?.refresh();
+      statusBar?.update();
+    },
+    symbolTracker,
+    gitTracker
   );
   context.subscriptions.push(editorTracker);
 
@@ -271,7 +313,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     vscode.commands.registerCommand('devlogstudio.generateStandup', async () => {
       if (!store || !activityModel) return;
-      await runGenerateStandup(context, store, activityModel, workspaceId, workspaceName);
+      await runGenerateStandup(context, store, activityModel, workspaceId, workspaceName, gitTracker);
     }),
     vscode.commands.registerCommand('devlogstudio.refreshTimeline', () => {
       timelineProvider.refreshNow();
@@ -282,6 +324,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await vscode.workspace
         .getConfiguration('devlogstudio')
         .update('showAllProjects', next, vscode.ConfigurationTarget.Global);
+    }),
+    vscode.commands.registerCommand('devlogstudio.toggleShowAllUncommitted', async () => {
+      if (!uncommittedProvider) return;
+      const next = !uncommittedProvider.isShowingAll();
+      uncommittedProvider.setShowAll(next);
+      await vscode.workspace
+        .getConfiguration('devlogstudio')
+        .update('uncommitted.showAll', next, vscode.ConfigurationTarget.Global);
+      vscode.window.showInformationMessage(
+        `DevLog Studio: Uncommitted Work showing ${next ? 'all uncommitted files' : 'touched files only'}.`
+      );
     }),
     vscode.commands.registerCommand('devlogstudio.copyRelativePath', async (node?: FileNode) => {
       if (!node || node.kind !== 'file') return;
@@ -298,6 +351,38 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         `DevLog Studio: "${relativePath || 'This file'}" no longer exists on disk.`
       );
     }),
+    vscode.commands.registerCommand(
+      'devlogstudio.openSymbol',
+      async (uri?: vscode.Uri, symbolPath?: string, fallbackLine = 0) => {
+        if (!uri) return;
+        try {
+          const doc = await vscode.workspace.openTextDocument(uri);
+          let targetLine = Math.max(0, fallbackLine);
+          if (symbolPath) {
+            try {
+              const symbols = await vscode.commands.executeCommand<AnySymbolLike[] | undefined>(
+                'vscode.executeDocumentSymbolProvider',
+                uri
+              );
+              const resolvedLine = findSymbolLineByPath(symbols, symbolPath);
+              if (resolvedLine !== null) {
+                targetLine = resolvedLine;
+              }
+            } catch {
+              // Fall back to lastKnownLine
+            }
+          }
+          const clamped = Math.min(targetLine, Math.max(0, doc.lineCount - 1));
+          const pos = new vscode.Position(clamped, 0);
+          await vscode.window.showTextDocument(doc, {
+            selection: new vscode.Range(pos, pos),
+            preview: false,
+          });
+        } catch (err) {
+          logger.warn('Failed to open symbol location', err);
+        }
+      }
+    ),
     vscode.commands.registerCommand('devlogstudio.ignoreFile', async (node?: FileNode) => {
       if (!node || node.kind !== 'file') return;
       await addIgnorePattern(node.relativePath.replace(/\\/g, '/'), ignoreFilter, timelineProvider);
@@ -319,6 +404,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       if (e.affectsConfiguration('devlogstudio.showAllProjects')) {
         timelineProvider.setShowAllProjects(updated.get<boolean>('showAllProjects', false));
+      }
+      if (e.affectsConfiguration('devlogstudio.timeline.groupBy')) {
+        timelineProvider.setGroupBy(updated.get<'branch' | 'session'>('timeline.groupBy', 'branch'));
+      }
+      if (e.affectsConfiguration('devlogstudio.uncommitted.showAll')) {
+        uncommittedProvider?.setShowAll(updated.get<boolean>('uncommitted.showAll', false));
       }
     })
   );

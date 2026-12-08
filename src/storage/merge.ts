@@ -28,13 +28,17 @@ export function mergeDayLogs(logs: DayLog[]): DayLog {
     for (const s of log.sessions || []) {
       const existing = sessionsMap.get(s.id);
       if (!existing) {
-        sessionsMap.set(s.id, { ...s });
+        sessionsMap.set(s.id, { ...s, files: s.files ? [...s.files] : undefined });
       } else {
         existing.start = Math.min(existing.start, s.start);
         existing.end = Math.max(existing.end, s.end);
         existing.activeMs = Math.max(existing.activeMs, s.activeMs);
         if (!existing.branch && s.branch) existing.branch = s.branch;
         if (!existing.repo && s.repo) existing.repo = s.repo;
+        if (s.files && s.files.length > 0) {
+          const mergedSet = new Set([...(existing.files || []), ...s.files]);
+          existing.files = Array.from(mergedSet);
+        }
       }
     }
 

@@ -3,6 +3,7 @@ import { ActivityModel } from '../core/activityModel';
 import { buildStandupText, ProjectDayLogs, StandupFormat } from '../core/standupBuilder';
 import { DayLog } from '../core/types';
 import { Store } from '../storage/store';
+import { GitTracker } from '../tracking/gitTracker';
 import { getLocalDateString } from '../util/time';
 
 const LAST_FORMAT_KEY = 'devlogstudio.lastStandupFormat';
@@ -20,7 +21,8 @@ export async function runGenerateStandup(
   store: Store,
   activityModel: ActivityModel,
   activeWorkspaceId: string,
-  activeWorkspaceName: string
+  activeWorkspaceName: string,
+  gitTracker?: GitTracker
 ): Promise<void> {
   const todayStr = getLocalDateString();
 
@@ -84,7 +86,12 @@ export async function runGenerateStandup(
         }
       }
       if (days.length > 0) {
-        results.push({ workspaceId: ws.id, projectName: ws.name, days });
+        const includesToday = range.dates.includes(todayStr);
+        const uncommittedFiles =
+          ws.id === activeWorkspaceId && includesToday && gitTracker
+            ? gitTracker.getUncommittedTouchedFiles().map((f) => f.relativePath)
+            : undefined;
+        results.push({ workspaceId: ws.id, projectName: ws.name, days, uncommittedFiles });
       }
     }
     return results;

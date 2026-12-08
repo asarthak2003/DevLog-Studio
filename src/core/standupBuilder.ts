@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { formatDuration } from '../util/time';
+import { formatCommitSubjectWithPR } from './gitStateDiff';
 import { DayLog, FileStats } from './types';
 
 export type StandupFormat = 'markdown' | 'plain' | 'slack';
@@ -8,6 +9,7 @@ export interface ProjectDayLogs {
   workspaceId: string;
   projectName: string;
   days: DayLog[];
+  uncommittedFiles?: string[];
 }
 
 export interface StandupOptions {
@@ -29,6 +31,7 @@ export interface ProjectSummary {
   mainFiles: string[];
   functions: string[];
   commits: string[];
+  uncommittedFiles: string[];
 }
 
 const DEFAULT_MAX_FILES = 8;
@@ -96,7 +99,7 @@ export function summarizeProject(
   for (const day of project.days) {
     totalSessions += day.sessions.length;
     for (const session of day.sessions) {
-      if (session.branch) {
+      if (session.branch && session.branch !== '(no git)') {
         branchSet.add(session.branch);
       }
     }
@@ -131,8 +134,11 @@ export function summarizeProject(
     }
 
     for (const evt of day.events || []) {
-      if (evt.type === 'commit' && typeof evt.message === 'string' && evt.message.trim()) {
-        commitSet.add(evt.message.trim());
+      if (evt.type === 'commit') {
+        const msg = typeof evt.subject === 'string' ? evt.subject : typeof evt.message === 'string' ? evt.message : '';
+        if (msg.trim()) {
+          commitSet.add(formatCommitSubjectWithPR(msg.trim()));
+        }
       }
     }
   }
@@ -216,6 +222,7 @@ export function summarizeProject(
     mainFiles,
     functions,
     commits: Array.from(commitSet),
+    uncommittedFiles: project.uncommittedFiles || [],
   };
 }
 
@@ -236,6 +243,9 @@ function renderMarkdown(summaries: ProjectSummary[], dateLabel: string): string 
     }
     if (s.commits.length > 0) {
       lines.push(`- Commits: ${s.commits.map((c) => `"${c}"`).join(', ')}`);
+    }
+    if (s.uncommittedFiles.length > 0) {
+      lines.push(`- Uncommitted in progress: ${formatUncommittedList(s.uncommittedFiles)}`);
     }
   }
   return lines.join('\n');
@@ -259,6 +269,9 @@ function renderPlain(summaries: ProjectSummary[], dateLabel: string): string {
     if (s.commits.length > 0) {
       lines.push(`- Commits: ${s.commits.map((c) => `"${c}"`).join(', ')}`);
     }
+    if (s.uncommittedFiles.length > 0) {
+      lines.push(`- Uncommitted in progress: ${formatUncommittedList(s.uncommittedFiles)}`);
+    }
   }
   return lines.join('\n');
 }
@@ -281,8 +294,17 @@ function renderSlack(summaries: ProjectSummary[], dateLabel: string): string {
     if (s.commits.length > 0) {
       lines.push(`• Commits: ${s.commits.map((c) => `"${c}"`).join(', ')}`);
     }
+    if (s.uncommittedFiles.length > 0) {
+      lines.push(`• Uncommitted in progress: ${formatUncommittedList(s.uncommittedFiles)}`);
+    }
   }
   return lines.join('\n');
+}
+
+function formatUncommittedList(files: string[]): string {
+  const shown = files.slice(0, 5);
+  const extra = files.length - shown.length;
+  return extra > 0 ? `${shown.join(', ')} (+${extra} more)` : shown.join(', ');
 }
 
 function renderTemplate(template: string, s: ProjectSummary, dateLabel: string): string {

@@ -2,7 +2,7 @@
   "name": "devlogstudio",
   "displayName": "DevLog Studio",
   "description": "Local-only activity tracking, automatic standups, and resume-context for developers.",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "license": "SEE LICENSE IN LICENSE",
   "publisher": "asarthak2003",
   "engines": {
@@ -46,6 +46,10 @@
         {
           "id": "devlogstudio.timeline",
           "name": "Timeline"
+        },
+        {
+          "id": "devlogstudio.uncommitted",
+          "name": "Uncommitted Work"
         }
       ]
     },
@@ -53,6 +57,10 @@
       {
         "view": "devlogstudio.timeline",
         "contents": "No activity recorded yet. Start coding — DevLog tracks locally.\n[Open Data Folder](command:devlogstudio.openDataFolder)"
+      },
+      {
+        "view": "devlogstudio.uncommitted",
+        "contents": "No uncommitted tracked files right now."
       }
     ],
     "menus": {
@@ -81,6 +89,11 @@
           "command": "devlogstudio.openDataFolder",
           "when": "view == devlogstudio.timeline",
           "group": "secondary"
+        },
+        {
+          "command": "devlogstudio.toggleShowAllUncommitted",
+          "when": "view == devlogstudio.uncommitted",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -124,6 +137,10 @@
         },
         {
           "command": "devlogstudio.openDeletedFileNotice",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.openSymbol",
           "when": "false"
         }
       ]
@@ -202,6 +219,11 @@
         "category": "DevLog Studio"
       },
       {
+        "command": "devlogstudio.openSymbol",
+        "title": "Open Symbol",
+        "category": "DevLog Studio"
+      },
+      {
         "command": "devlogstudio.openTimeline",
         "title": "Open Timeline",
         "category": "DevLog Studio"
@@ -211,6 +233,12 @@
         "title": "Generate Standup",
         "category": "DevLog Studio",
         "icon": "$(megaphone)"
+      },
+      {
+        "command": "devlogstudio.toggleShowAllUncommitted",
+        "title": "Toggle Show All Uncommitted Files",
+        "category": "DevLog Studio",
+        "icon": "$(filter)"
       }
     ],
     "keybindings": [
@@ -307,6 +335,39 @@
           "scope": "window",
           "description": "Optional custom template for standup summaries.",
           "markdownDescription": "Optional custom template string for **Generate Standup**. Supports `{date}`, `{project}`, `{branch}`, `{files}`, `{functions}`, `{commits}`, `{activeTime}`, `{sessions}`, `{linesAdded}`, and `{linesRemoved}`. Leave empty to use the built-in formatters."
+        },
+        "devlogstudio.symbols.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Track function, method, and class-level edits using VS Code document symbol providers.",
+          "markdownDescription": "When enabled (`true`), DevLog Studio attributes edits to containing functions, methods, and classes using VS Code's built-in language symbol providers. Default is `true`."
+        },
+        "devlogstudio.symbols.debounceMs": {
+          "type": "number",
+          "default": 1500,
+          "minimum": 200,
+          "scope": "window",
+          "description": "Debounce delay in milliseconds before querying document symbols after edits.",
+          "markdownDescription": "Debounce delay (in milliseconds) after typing stops before resolving symbol locations via `vscode.executeDocumentSymbolProvider`. Minimum is `200` ms, default is `1500` ms."
+        },
+        "devlogstudio.timeline.groupBy": {
+          "type": "string",
+          "enum": [
+            "branch",
+            "session"
+          ],
+          "default": "branch",
+          "scope": "window",
+          "description": "Group Timeline sidebar sessions by Git branch or display sessions directly under each day.",
+          "markdownDescription": "Controls how daily activity is grouped in the **Timeline** sidebar: `branch` (`Day → Branch → Session → File`) or `session` (`Day → Session → File`). Default is `branch`."
+        },
+        "devlogstudio.uncommitted.showAll": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Show all uncommitted Git files instead of only files touched during tracked activity.",
+          "markdownDescription": "When enabled (`true`), the **Uncommitted Work** view displays all uncommitted Git changes across repositories. Default is `false` (shows only uncommitted files you touched)."
         }
       }
     }
