@@ -89,19 +89,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
 
   // 7. Initialize GitTracker, Timeline Sidebar TreeView, Uncommitted Work View & Status Bar
-  let timelineProvider: TimelineProvider | undefined;
-  let uncommittedProvider: UncommittedProvider | undefined;
-  let statusBar: StatusBarController | undefined;
-
   const gitTracker = new GitTracker(activityModel, () => {
     store?.markDirty();
-    timelineProvider?.scheduleRefresh();
-    uncommittedProvider?.refresh();
-    statusBar?.update(true);
+    timelineProvider.scheduleRefresh();
+    uncommittedProvider.refresh();
+    statusBar.update(true);
   });
   context.subscriptions.push(gitTracker);
 
-  timelineProvider = new TimelineProvider(store, workspaceId, folderPath, activityModel, gitTracker);
+  const timelineProvider = new TimelineProvider(store, workspaceId, folderPath, activityModel, gitTracker);
   timelineProvider.setShowAllProjects(showAllProjects);
   timelineProvider.setGroupBy(timelineGroupBy);
   const timelineView = vscode.window.createTreeView('devlogstudio.timeline', {
@@ -110,7 +106,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
   context.subscriptions.push(timelineProvider, timelineView, timelineProvider.attachTreeView(timelineView));
 
-  uncommittedProvider = new UncommittedProvider(gitTracker);
+  const uncommittedProvider = new UncommittedProvider(gitTracker);
   uncommittedProvider.setShowAll(showAllUncommitted);
   const uncommittedView = vscode.window.createTreeView('devlogstudio.uncommitted', {
     treeDataProvider: uncommittedProvider,
@@ -118,7 +114,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
   context.subscriptions.push(uncommittedProvider, uncommittedView);
 
-  statusBar = new StatusBarController(activityModel, gitTracker);
+  const statusBar = new StatusBarController(activityModel, gitTracker);
   context.subscriptions.push(statusBar);
 
   // Start Git integration asynchronously without blocking activation
