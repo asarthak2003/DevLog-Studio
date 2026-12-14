@@ -521,22 +521,31 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
     if (element.kind === 'session') {
       const sorted = sortSessionFiles(element.session, element.log);
       const visible = sorted.slice(0, MAX_FILES_PER_SESSION);
-      const nodes: TimelineNode[] = visible.map<FileNode>(({ relativePath, stats }) => {
-        const fullPath = element.folderPath
-          ? path.join(element.folderPath, relativePath)
-          : relativePath;
-        const deleted = element.folderPath ? !fs.existsSync(fullPath) : false;
-        return {
-          kind: 'file',
-          workspaceId: element.workspaceId,
-          folderPath: element.folderPath,
-          date: element.date,
-          sessionId: element.session.id,
-          relativePath,
-          stats,
-          deleted,
-        };
-      });
+      const nodes: TimelineNode[] = await Promise.all(
+        visible.map<Promise<FileNode>>(async ({ relativePath, stats }) => {
+          const fullPath = element.folderPath
+            ? path.join(element.folderPath, relativePath)
+            : relativePath;
+          let deleted = false;
+          if (element.folderPath) {
+            try {
+              await fs.promises.access(fullPath);
+            } catch {
+              deleted = true;
+            }
+          }
+          return {
+            kind: 'file',
+            workspaceId: element.workspaceId,
+            folderPath: element.folderPath,
+            date: element.date,
+            sessionId: element.session.id,
+            relativePath,
+            stats,
+            deleted,
+          };
+        })
+      );
 
       if (sorted.length > MAX_FILES_PER_SESSION) {
         nodes.push({
@@ -574,19 +583,22 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
     const todayStr = getLocalDateString();
     const days = await this.store.listDays(workspaceId);
     const recentDays = days.slice(0, MAX_RECENT_DAYS);
-    const nodes: DayNode[] = [];
 
-    for (const date of recentDays) {
-      let log: DayLog | null = null;
-      if (workspaceId === this.activeWorkspaceId && date === todayStr) {
-        const snap = this.activeModel.getSnapshot();
-        if (snap.sessions.length > 0 || Object.keys(snap.files).length > 0) {
-          log = snap;
+    const loaded = await Promise.all(
+      recentDays.map(async (date) => {
+        if (workspaceId === this.activeWorkspaceId && date === todayStr) {
+          const snap = this.activeModel.getSnapshot();
+          if (snap.sessions.length > 0 || Object.keys(snap.files).length > 0) {
+            return { date, log: snap };
+          }
         }
-      }
-      if (!log) {
-        log = await this.store.loadDay(workspaceId, date);
-      }
+        const log = await this.store.loadDay(workspaceId, date);
+        return { date, log };
+      })
+    );
+
+    const nodes: DayNode[] = [];
+    for (const { date, log } of loaded) {
       if (log && (log.sessions.length > 0 || Object.keys(log.files).length > 0)) {
         nodes.push({
           kind: 'day',

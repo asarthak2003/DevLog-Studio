@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
-import { DayLog, WorkspaceIndex, WorkspaceInfo } from '../core/types';
+import { DayLog, MonthlySummary, UserNote, WorkspaceIndex, WorkspaceInfo } from '../core/types';
 import { logger } from '../util/logger';
+import { getLocalDateString } from '../util/time';
 import { mergeDayLogs } from './merge';
 import { migrateDayLog } from './migrate';
 
@@ -8,6 +9,7 @@ export class Store implements vscode.Disposable {
   private baseStorageUri: vscode.Uri;
   private sessionId: string;
   private flushTimer: NodeJS.Timeout | null = null;
+  private flushPromise: Promise<void> | null = null;
   private isDirty = false;
   private pendingLogProvider: (() => DayLog | null) | null = null;
   private activeWorkspaceId = 'default';
@@ -183,8 +185,31 @@ export class Store implements vscode.Disposable {
   }
 
   public async loadToday(workspaceId: string): Promise<DayLog | null> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalDateString();
     return this.loadDay(workspaceId, today);
+  }
+
+  /**
+   * Loads unfinished notes from recent prior days so next steps and open notes
+   * persist across weekends and restarts.
+   */
+  public async loadOpenNotesFromRecentDays(workspaceId: string, maxDays = 14): Promise<UserNote[]> {
+    const today = getLocalDateString();
+    const days = await this.listDays(workspaceId);
+    const priorDays = days.filter((d) => d < today).slice(0, maxDays);
+    const openNotes = new Map<string, UserNote>();
+
+    for (const date of priorDays) {
+      const log = await this.loadDay(workspaceId, date);
+      if (!log?.notes) continue;
+      for (const note of log.notes) {
+        if (!note.done && !openNotes.has(note.id)) {
+          openNotes.set(note.id, { ...note });
+        }
+      }
+    }
+
+    return Array.from(openNotes.values());
   }
 
   public async listDays(workspaceId: string): Promise<string[]> {
@@ -215,14 +240,28 @@ export class Store implements vscode.Disposable {
       return;
     }
 
-    const currentLog = this.pendingLogProvider();
-    if (currentLog) {
-      await this.save(this.activeWorkspaceId, currentLog.date, currentLog);
-      logger.debug(`Flushed DevLog Studio data to disk for ${currentLog.date}`);
+    if (this.flushPromise) {
+      return this.flushPromise;
     }
+
+    this.flushPromise = (async () => {
+      try {
+        const currentLog = this.pendingLogProvider?.();
+        if (currentLog) {
+          await this.save(this.activeWorkspaceId, currentLog.date, currentLog);
+          logger.debug(`Flushed DevLog Studio data to disk for ${currentLog.date}`);
+        }
+      } finally {
+        this.flushPromise = null;
+      }
+    })();
+
+    return this.flushPromise;
   }
 
   public async exportAll(workspaceId: string): Promise<Record<string, unknown>> {
+    await this.flush();
+
     const days = await this.listDays(workspaceId);
     const dayRecords: Record<string, DayLog> = {};
 
@@ -233,11 +272,27 @@ export class Store implements vscode.Disposable {
       }
     }
 
+    const summaries: MonthlySummary[] = [];
+    try {
+      const summaryDir = vscode.Uri.joinPath(this.baseStorageUri, 'summaries', workspaceId);
+      const entries = await vscode.workspace.fs.readDirectory(summaryDir);
+      for (const [name, type] of entries) {
+        if (type === vscode.FileType.File && name.endsWith('.json')) {
+          const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(summaryDir, name));
+          summaries.push(JSON.parse(Buffer.from(bytes).toString('utf-8')) as MonthlySummary);
+        }
+      }
+    } catch {
+      // No monthly summaries yet
+    }
+
     return {
       exportedAt: new Date().toISOString(),
       workspaceId,
       daysCount: days.length,
       days: dayRecords,
+      summariesCount: summaries.length,
+      summaries,
     };
   }
 

@@ -1,4 +1,5 @@
 import { DayLog, FileStats, MonthlySummary, Session, TimelineEvent, UserNote } from '../core/types';
+import { getLocalDateString } from '../util/time';
 
 /**
  * Pure function to merge multiple DayLog records (e.g. from multiple VS Code windows)
@@ -9,7 +10,7 @@ export function mergeDayLogs(logs: DayLog[]): DayLog {
     return {
       schemaVersion: 1,
       workspaceId: 'default',
-      date: new Date().toISOString().slice(0, 10),
+      date: getLocalDateString(),
       sessions: [],
       files: {},
       events: [],

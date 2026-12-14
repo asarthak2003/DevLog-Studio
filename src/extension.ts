@@ -1,16 +1,21 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { registerDataCommands } from './commands/dataCommands';
+import { registerNoteCommands } from './commands/noteCommands';
 import { ActivityModel } from './core/activityModel';
 import { HeartbeatTracker } from './core/heartbeat';
 import { IgnoreFilter } from './core/ignore';
 import { AnySymbolLike, findSymbolLineByPath } from './core/symbolResolver';
-import { WorkspaceInfo } from './core/types';
+import { DayLog, WorkspaceInfo } from './core/types';
+import { maybePromptResumeOnStartup, runResumeLastSession } from './features/resume';
 import { runGenerateStandup } from './features/standup';
 import { runRetentionJob } from './storage/retention';
 import { Store } from './storage/store';
 import { EditorTracker } from './tracking/editorTracker';
 import { GitTracker } from './tracking/gitTracker';
 import { SymbolTracker } from './tracking/symbolTracker';
+import { NotesDecorations } from './ui/notesDecorations';
+import { NotesProvider } from './ui/notesProvider';
 import { StatusBarController } from './ui/statusBar';
 import { FileNode } from './ui/timelineNodes';
 import { TimelineProvider } from './ui/timelineProvider';
@@ -28,7 +33,8 @@ let store: Store | undefined;
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   // 1. Initialize logging system
   logger.init(context);
-  logger.info('DevLog Studio extension activating (Phase 3: Storage & Data Model)');
+  const extVersion = (context.extension.packageJSON as { version?: string })?.version || '0.0.0';
+  logger.info(`DevLog Studio v${extVersion} activating...`);
 
   // 2. Read configuration
   const config = vscode.workspace.getConfiguration('devlogstudio');
@@ -37,6 +43,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const ignorePatterns = config.get<string[]>('ignore', []);
   const minTouchSeconds = config.get<number>('minTouchSeconds', 5);
   const retentionDays = config.get<number>('retentionDays', 90);
+  const showAllProjects = config.get<boolean>('showAllProjects', false);
+  const showAllUncommitted = config.get<boolean>('uncommitted.showAll', false);
+  const timelineGroupBy = config.get<'branch' | 'session'>('timeline.groupBy', 'branch');
+  const symbolsEnabled = config.get<boolean>('symbols.enabled', true);
+  const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
 
   // 3. Resolve workspace identity
   const primaryFolder = vscode.workspace.workspaceFolders?.[0];
@@ -53,26 +64,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   // 4. Initialize local storage engine
-  const sessionId = vscode.env.sessionId;
-  store = new Store(context.globalStorageUri, sessionId);
+  store = new Store(context.globalStorageUri, vscode.env.sessionId);
   context.subscriptions.push(store);
-
   await store.init(workspaceInfo);
 
-  // 5. Initialize in-memory activity model and restore today's data if present
+  // 5. Initialize in-memory activity model and restore today's data + carried-over open notes
   activityModel = new ActivityModel(workspaceId);
-
   try {
     const existingToday = await store.loadToday(workspaceId);
     if (existingToday) {
       activityModel.restoreFromSnapshot(existingToday);
-      logger.info(`Restored today's activity snapshot for ${workspaceName} (${Object.keys(existingToday.files).length} files)`);
+      logger.info(
+        `Restored today's activity snapshot for ${workspaceName} (${Object.keys(existingToday.files).length} files)`
+      );
+    }
+    const carriedNotes = await store.loadOpenNotesFromRecentDays(workspaceId);
+    if (carriedNotes.length > 0) {
+      activityModel.mergeCarriedNotes(carriedNotes);
+      logger.info(`Carried over ${carriedNotes.length} open note(s) from prior days`);
     }
   } catch (err) {
-    logger.warn('Failed to restore today activity snapshot on startup', err);
+    logger.warn('Failed to restore activity snapshot on startup', err);
   }
 
-  // Hook model snapshot to store write-behind flusher
   store.setPendingLogProvider(workspaceId, () => activityModel?.getSnapshot() || null);
 
   // 6. Initialize heartbeat and ignore filters
@@ -80,15 +94,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     idleTimeoutMs: idleTimeoutMinutes * 60 * 1000,
     sessionGapMs: sessionGapMinutes * 60 * 1000,
   });
-
   const ignoreFilter = new IgnoreFilter(ignorePatterns);
-  const showAllProjects = config.get<boolean>('showAllProjects', false);
-  const showAllUncommitted = config.get<boolean>('uncommitted.showAll', false);
-  const timelineGroupBy = config.get<'branch' | 'session'>('timeline.groupBy', 'branch');
-  const symbolsEnabled = config.get<boolean>('symbols.enabled', true);
-  const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
 
-  // 7. Initialize GitTracker, Timeline Sidebar TreeView, Uncommitted Work View & Status Bar
+  // 7. Initialize GitTracker, Views & Status Bar
   const gitTracker = new GitTracker(activityModel, () => {
     store?.markDirty();
     timelineProvider.scheduleRefresh();
@@ -117,7 +125,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const statusBar = new StatusBarController(activityModel, gitTracker);
   context.subscriptions.push(statusBar);
 
-  // Start Git integration asynchronously without blocking activation
+  const notesProvider = new NotesProvider(activityModel, folderPath);
+  const notesView = vscode.window.createTreeView('devlogstudio.notes', {
+    treeDataProvider: notesProvider,
+  });
+  const notesDecorations = new NotesDecorations(context, activityModel, () => {
+    store?.markDirty();
+    notesProvider.refresh();
+    statusBar.update();
+  });
+  context.subscriptions.push(notesProvider, notesView, notesDecorations);
+
   gitTracker.init().catch((err) => logger.warn('GitTracker init error', err));
 
   // 8. Initialize symbol tracker & editor tracking listeners
@@ -127,7 +145,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     () => {
       store?.markDirty();
       timelineProvider.scheduleRefresh();
-      statusBar?.update();
+      statusBar.update();
     }
   );
   context.subscriptions.push(symbolTracker);
@@ -136,26 +154,54 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     activityModel,
     heartbeatTracker,
     ignoreFilter,
-    () => {
+    (rolloverSnapshot?: DayLog) => {
+      if (rolloverSnapshot && store) {
+        store.save(workspaceId, rolloverSnapshot.date, rolloverSnapshot).catch((err) =>
+          logger.warn('Rollover flush error', err)
+        );
+      }
       store?.markDirty();
       store?.flush().catch((err) => logger.warn('Immediate flush error', err));
       timelineProvider.scheduleRefresh();
-      uncommittedProvider?.refresh();
-      statusBar?.update();
+      uncommittedProvider.refresh();
+      statusBar.update();
     },
     symbolTracker,
-    gitTracker
+    gitTracker,
+    () => {
+      notesProvider.refresh();
+      notesDecorations.refreshAllVisibleEditors();
+      timelineProvider.scheduleRefresh();
+    }
   );
   context.subscriptions.push(editorTracker);
 
-  // 8. Register commands
+  // 9. Register commands
   context.subscriptions.push(
-    vscode.commands.registerCommand('devlogstudio.showLog', () => {
-      logger.show();
-    })
-  );
-
-  context.subscriptions.push(
+    ...registerDataCommands({
+      context,
+      store,
+      activityModel,
+      workspaceId,
+      workspaceName,
+      folderPath,
+      onAfterClear: () => {
+        timelineProvider.refreshNow();
+        notesProvider.refresh();
+        notesDecorations.refreshAllVisibleEditors();
+        statusBar.update(true);
+      },
+    }),
+    ...registerNoteCommands({
+      activityModel,
+      gitTracker,
+      notesProvider,
+      notesDecorations,
+      statusBar,
+      folderPath,
+      markDirty: () => store?.markDirty(),
+    }),
+    vscode.commands.registerCommand('devlogstudio.showLog', () => logger.show()),
     vscode.commands.registerCommand('devlogstudio.togglePause', () => {
       if (!activityModel) return;
       const isPaused = activityModel.setPaused(!activityModel.isTrackingPaused());
@@ -164,150 +210,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const message = isPaused ? 'Tracking paused' : 'Tracking resumed';
       logger.info(`DevLog Studio: ${message}`);
       vscode.window.showInformationMessage(`DevLog Studio: ${message}`);
-    })
-  );
-
-  context.subscriptions.push(
+    }),
     vscode.commands.registerCommand('devlogstudio.dumpModel', () => {
       if (!activityModel) return;
-      const dumpText = activityModel.formatDump(minTouchSeconds);
-      logger.info('\n' + dumpText);
+      logger.info('\n' + activityModel.formatDump(minTouchSeconds));
       logger.show();
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('devlogstudio.openDataFolder', async () => {
-      if (!store) return;
-      const uri = store.getStorageUri();
-      await vscode.commands.executeCommand('revealFileInOS', uri);
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('devlogstudio.flushNow', async () => {
-      if (!store) return;
-      await store.flush();
-      vscode.window.showInformationMessage('DevLog Studio: Activity data flushed to disk.');
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('devlogstudio.exportData', async () => {
-      if (!store) return;
-      try {
-        const exportPayload = await store.exportAll(workspaceId);
-        const defaultUri = vscode.Uri.joinPath(
-          vscode.workspace.workspaceFolders?.[0]?.uri || context.globalStorageUri,
-          `devlog-export-${workspaceId}-${new Date().toISOString().slice(0, 10)}.json`
-        );
-
-        const targetUri = await vscode.window.showSaveDialog({
-          defaultUri,
-          filters: { 'JSON Files': ['json'] },
-          saveLabel: 'Export DevLog Data',
-        });
-
-        if (targetUri) {
-          const bytes = Buffer.from(JSON.stringify(exportPayload, null, 2), 'utf-8');
-          await vscode.workspace.fs.writeFile(targetUri, bytes);
-          vscode.window.showInformationMessage(`DevLog Studio: Exported successfully to ${targetUri.fsPath}`);
-        }
-      } catch (err) {
-        logger.error('Failed to export DevLog Studio data', err);
-        vscode.window.showErrorMessage('DevLog Studio: Export failed. Check logs for details.');
-      }
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('devlogstudio.clearData', async () => {
-      if (!store || !activityModel) return;
-
-      const workspaces = await store.listWorkspaces();
-      type WorkspaceClearPick = vscode.QuickPickItem & {
-        action: 'one' | 'all';
-        targetId?: string;
-        targetName?: string;
-      };
-
-      const items: WorkspaceClearPick[] = [];
-
-      // Ensure current workspace is represented even if index.json didn't have it
-      if (!workspaces.some((w) => w.id === workspaceId)) {
-        items.push({
-          label: `$(folder) ${workspaceName} (current)`,
-          description: `[${workspaceId}]`,
-          detail: folderPath || '(no workspace path)',
-          action: 'one',
-          targetId: workspaceId,
-          targetName: workspaceName,
-        });
-      }
-
-      for (const ws of workspaces) {
-        const isCurrent = ws.id === workspaceId;
-        items.push({
-          label: `$(folder) ${ws.name}${isCurrent ? ' (current)' : ''}`,
-          description: `[${ws.id}]`,
-          detail: ws.folderPath || '(no workspace path)',
-          action: 'one',
-          targetId: ws.id,
-          targetName: ws.name,
-        });
-      }
-
-      items.push({
-        label: '$(trash) Clear ALL Workspaces Data',
-        description: `${workspaces.length || 1} workspace(s)`,
-        detail: 'Delete all locally stored DevLog history across every tracked project',
-        action: 'all',
-      });
-
-      const picked = await vscode.window.showQuickPick(items, {
-        placeHolder: 'Select a tracked workspace to clear (or clear all workspaces)',
-        matchOnDescription: true,
-        matchOnDetail: true,
-      });
-      if (!picked) return;
-
-      if (picked.action === 'all') {
-        const confirmation = await vscode.window.showWarningMessage(
-          'Are you sure you want to delete ALL stored DevLog tracking history across every workspace?',
-          { modal: true },
-          'Clear All Data'
-        );
-        if (confirmation !== 'Clear All Data') return;
-
-        await store.clearData();
-        activityModel.reset();
-        timelineProvider.refreshNow();
-        statusBar.update(true);
-        vscode.window.showInformationMessage('DevLog Studio: All workspace data cleared.');
-        logger.info('Cleared storage data for ALL workspaces.');
-      } else if (picked.targetId) {
-        const targetLabel = `${picked.targetName || picked.targetId} [${picked.targetId}]`;
-        const confirmation = await vscode.window.showWarningMessage(
-          `Are you sure you want to delete all stored DevLog tracking history for "${targetLabel}"?`,
-          { modal: true },
-          'Clear Data'
-        );
-        if (confirmation !== 'Clear Data') return;
-
-        await store.clearData(picked.targetId);
-        if (picked.targetId === workspaceId) {
-          activityModel.reset();
-        }
-        timelineProvider.refreshNow();
-        statusBar.update(true);
-        vscode.window.showInformationMessage(`DevLog Studio: Data for "${targetLabel}" cleared.`);
-        logger.info(`Cleared storage data for workspace: ${picked.targetId} (${picked.targetName || ''})`);
-      }
-    })
-  );
-
-  // 9. Register Timeline, Standup & Context Menu commands
-  context.subscriptions.push(
+    }),
     vscode.commands.registerCommand('devlogstudio.openTimeline', async () => {
       await vscode.commands.executeCommand('workbench.view.extension.devlogstudio');
     }),
@@ -315,9 +223,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!store || !activityModel) return;
       await runGenerateStandup(context, store, activityModel, workspaceId, workspaceName, gitTracker);
     }),
-    vscode.commands.registerCommand('devlogstudio.refreshTimeline', () => {
-      timelineProvider.refreshNow();
+    vscode.commands.registerCommand('devlogstudio.resumeLastSession', async () => {
+      if (!store || !activityModel) return;
+      await runResumeLastSession(store, activityModel, gitTracker, workspaceId, folderPath);
     }),
+    vscode.commands.registerCommand('devlogstudio.refreshTimeline', () => timelineProvider.refreshNow()),
     vscode.commands.registerCommand('devlogstudio.toggleShowAllProjects', async () => {
       const next = !timelineProvider.isShowingAllProjects();
       timelineProvider.setShowAllProjects(next);
@@ -326,7 +236,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         .update('showAllProjects', next, vscode.ConfigurationTarget.Global);
     }),
     vscode.commands.registerCommand('devlogstudio.toggleShowAllUncommitted', async () => {
-      if (!uncommittedProvider) return;
       const next = !uncommittedProvider.isShowingAll();
       uncommittedProvider.setShowAll(next);
       await vscode.workspace
@@ -365,9 +274,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 uri
               );
               const resolvedLine = findSymbolLineByPath(symbols, symbolPath);
-              if (resolvedLine !== null) {
-                targetLine = resolvedLine;
-              }
+              if (resolvedLine !== null) targetLine = resolvedLine;
             } catch {
               // Fall back to lastKnownLine
             }
@@ -409,27 +316,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         timelineProvider.setGroupBy(updated.get<'branch' | 'session'>('timeline.groupBy', 'branch'));
       }
       if (e.affectsConfiguration('devlogstudio.uncommitted.showAll')) {
-        uncommittedProvider?.setShowAll(updated.get<boolean>('uncommitted.showAll', false));
+        uncommittedProvider.setShowAll(updated.get<boolean>('uncommitted.showAll', false));
+      }
+      if (e.affectsConfiguration('devlogstudio.notes.showInlineHint')) {
+        notesDecorations.refreshAllVisibleEditors();
       }
     })
   );
 
-  // 10. Low-priority retention background task
+  // 10. Low-priority retention & optional startup resume prompt
   setTimeout(() => {
     if (store) {
-      runRetentionJob(store, workspaceId, retentionDays).catch((err) => {
-        logger.warn('Retention task error', err);
-      });
+      runRetentionJob(store, workspaceId, retentionDays).catch((err) =>
+        logger.warn('Retention task error', err)
+      );
+      if (activityModel) {
+        maybePromptResumeOnStartup(context, store, activityModel, gitTracker, workspaceId, folderPath).catch(
+          (err) => logger.warn('Startup resume prompt error', err)
+        );
+      }
     }
   }, 6000);
 
-  logger.info(`DevLog Studio extension activated successfully for workspace: ${workspaceName} [${workspaceId}]`);
+  logger.info(`DevLog Studio v${extVersion} activated for workspace: ${workspaceName} [${workspaceId}]`);
 }
 
-/**
- * Clean up extension resources on deactivation.
- * Flushes pending dirty logs before extension shutdown.
- */
 export async function deactivate(): Promise<void> {
   logger.info('DevLog Studio extension deactivating (flushing pending writes)...');
   if (store) {

@@ -2,7 +2,7 @@
   "name": "devlogstudio",
   "displayName": "DevLog Studio",
   "description": "Local-only activity tracking, automatic standups, and resume-context for developers.",
-  "version": "0.3.0",
+  "version": "0.4.1",
   "license": "SEE LICENSE IN LICENSE",
   "publisher": "asarthak2003",
   "engines": {
@@ -44,6 +44,10 @@
     "views": {
       "devlogstudio": [
         {
+          "id": "devlogstudio.notes",
+          "name": "Notes & Next Steps"
+        },
+        {
           "id": "devlogstudio.timeline",
           "name": "Timeline"
         },
@@ -55,6 +59,10 @@
     },
     "viewsWelcome": [
       {
+        "view": "devlogstudio.notes",
+        "contents": "No notes yet. Use `Ctrl+Alt+N` or right-click in an editor to leave a note or next step."
+      },
+      {
         "view": "devlogstudio.timeline",
         "contents": "No activity recorded yet. Start coding — DevLog tracks locally.\n[Open Data Folder](command:devlogstudio.openDataFolder)"
       },
@@ -63,7 +71,37 @@
         "contents": "No uncommitted tracked files right now."
       }
     ],
+    "submenus": [
+      {
+        "id": "devlogstudio.editorNotesMenu",
+        "label": "DevLog Studio"
+      }
+    ],
     "menus": {
+      "editor/context": [
+        {
+          "submenu": "devlogstudio.editorNotesMenu",
+          "group": "9_devlog"
+        }
+      ],
+      "devlogstudio.editorNotesMenu": [
+        {
+          "command": "devlogstudio.addNote",
+          "group": "1_add@1"
+        },
+        {
+          "command": "devlogstudio.addNextStep",
+          "group": "1_add@2"
+        },
+        {
+          "command": "devlogstudio.toggleNoteDoneAtCursor",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "devlogstudio.deleteNoteAtCursor",
+          "group": "2_manage@2"
+        }
+      ],
       "view/title": [
         {
           "command": "devlogstudio.generateStandup",
@@ -94,9 +132,34 @@
           "command": "devlogstudio.toggleShowAllUncommitted",
           "when": "view == devlogstudio.uncommitted",
           "group": "navigation"
+        },
+        {
+          "command": "devlogstudio.addNote",
+          "when": "view == devlogstudio.notes",
+          "group": "navigation"
+        },
+        {
+          "command": "devlogstudio.resumeLastSession",
+          "when": "view == devlogstudio.timeline",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
+        {
+          "command": "devlogstudio.toggleNoteDone",
+          "when": "view == devlogstudio.notes",
+          "group": "1_note@1"
+        },
+        {
+          "command": "devlogstudio.editNote",
+          "when": "view == devlogstudio.notes",
+          "group": "1_note@2"
+        },
+        {
+          "command": "devlogstudio.deleteNote",
+          "when": "view == devlogstudio.notes",
+          "group": "1_note@3"
+        },
         {
           "command": "devlogstudio.copyRelativePath",
           "when": "view == devlogstudio.timeline && viewItem == file",
@@ -141,6 +204,34 @@
         },
         {
           "command": "devlogstudio.openSymbol",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.toggleNoteDone",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.editNote",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.deleteNote",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.openNote",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.toggleNoteDoneById",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.editNoteById",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.deleteNoteById",
           "when": "false"
         }
       ]
@@ -239,6 +330,73 @@
         "title": "Toggle Show All Uncommitted Files",
         "category": "DevLog Studio",
         "icon": "$(filter)"
+      },
+      {
+        "command": "devlogstudio.resumeLastSession",
+        "title": "Resume Last Session",
+        "category": "DevLog Studio",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "devlogstudio.addNote",
+        "title": "Add Note Here",
+        "category": "DevLog Studio",
+        "icon": "$(add)"
+      },
+      {
+        "command": "devlogstudio.addNextStep",
+        "title": "Add Next Step Here",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.toggleNoteDone",
+        "title": "Toggle Done",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.editNote",
+        "title": "Edit Note",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.deleteNote",
+        "title": "Delete Note",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.openNote",
+        "title": "Open Note",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.toggleNoteDoneAtCursor",
+        "title": "Mark Note Done at Cursor",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.deleteNoteAtCursor",
+        "title": "Delete Note at Cursor",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.manageNotes",
+        "title": "View / Jump to Notes",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.toggleNoteDoneById",
+        "title": "Toggle Note Done by ID",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.editNoteById",
+        "title": "Edit Note by ID",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.deleteNoteById",
+        "title": "Delete Note by ID",
+        "category": "DevLog Studio"
       }
     ],
     "keybindings": [
@@ -246,6 +404,16 @@
         "command": "devlogstudio.generateStandup",
         "key": "ctrl+alt+s",
         "mac": "cmd+alt+s"
+      },
+      {
+        "command": "devlogstudio.addNote",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n"
+      },
+      {
+        "command": "devlogstudio.resumeLastSession",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r"
       }
     ],
     "configuration": {
@@ -368,6 +536,39 @@
           "scope": "window",
           "description": "Show all uncommitted Git files instead of only files touched during tracked activity.",
           "markdownDescription": "When enabled (`true`), the **Uncommitted Work** view displays all uncommitted Git changes across repositories. Default is `false` (shows only uncommitted files you touched)."
+        },
+        "devlogstudio.resume.promptOnStartup": {
+          "type": "string",
+          "enum": [
+            "always",
+            "once",
+            "never"
+          ],
+          "default": "once",
+          "scope": "window",
+          "description": "Controls when the startup prompt to resume your last coding session is shown.",
+          "markdownDescription": "Controls when DevLog Studio offers to resume your previous session on startup: `always` (every startup), `once` (once per day when idle ≥ 1 hour), or `never`. Default is `once`."
+        },
+        "devlogstudio.notes.showInlineHint": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Display a subtle inline note preview at the end of anchored lines in the editor.",
+          "markdownDescription": "When enabled (`true`), DevLog Studio renders a muted inline preview (e.g., `// ▸ Next: ...`) at the end of lines that have saved notes. Default is `true`."
+        },
+        "devlogstudio.notes.storeAnchorText": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Store up to 80 characters of the anchored line to keep notes aligned after edits.",
+          "markdownDescription": "When enabled (`true`), DevLog Studio stores a short trimmed snippet (max 80 chars) of the line where you added a note so it can automatically re-anchor if lines move. Set to `false` to store line numbers only."
+        },
+        "devlogstudio.notes.includeInStandup": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Include saved notes and next steps in generated standup summaries.",
+          "markdownDescription": "When enabled (`true`), **Generate Standup** includes a `- Notes:` line listing saved notes and next steps from the selected date range. Default is `false`."
         }
       }
     }

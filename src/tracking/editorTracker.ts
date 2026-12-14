@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
 import { HeartbeatTracker } from '../core/heartbeat';
 import { IgnoreFilter } from '../core/ignore';
+import { DayLog } from '../core/types';
 import { GitTracker } from './gitTracker';
 import { SymbolTracker } from './symbolTracker';
 
@@ -10,17 +11,19 @@ export class EditorTracker implements vscode.Disposable {
   private model: ActivityModel;
   private heartbeat: HeartbeatTracker;
   private ignoreFilter: IgnoreFilter;
-  private onFlushRequest?: () => void;
+  private onFlushRequest?: (rolloverSnapshot?: DayLog) => void;
   private symbolTracker?: SymbolTracker;
   private gitTracker?: GitTracker;
+  private onFilesChanged?: () => void;
 
   constructor(
     model: ActivityModel,
     heartbeat: HeartbeatTracker,
     ignoreFilter: IgnoreFilter,
-    onFlushRequest?: () => void,
+    onFlushRequest?: (rolloverSnapshot?: DayLog) => void,
     symbolTracker?: SymbolTracker,
-    gitTracker?: GitTracker
+    gitTracker?: GitTracker,
+    onFilesChanged?: () => void
   ) {
     this.model = model;
     this.heartbeat = heartbeat;
@@ -28,6 +31,7 @@ export class EditorTracker implements vscode.Disposable {
     this.onFlushRequest = onFlushRequest;
     this.symbolTracker = symbolTracker;
     this.gitTracker = gitTracker;
+    this.onFilesChanged = onFilesChanged;
 
     this.registerListeners();
   }
@@ -58,7 +62,7 @@ export class EditorTracker implements vscode.Disposable {
     const now = Date.now();
     const rollover = this.model.checkMidnightRollover(now);
     if (rollover.rolledOver && this.onFlushRequest) {
-      this.onFlushRequest();
+      this.onFlushRequest(rollover.previousSnapshot);
     }
 
     const result = this.heartbeat.heartbeat(file, now);
@@ -134,7 +138,7 @@ export class EditorTracker implements vscode.Disposable {
           if (blurResult.file && blurResult.creditedMs > 0) {
             this.model.addActiveTime(blurResult.file, blurResult.creditedMs, now);
           }
-          if (this.onFlushRequest) {
+          if (this.onFlushRequest && this.model.isDirty()) {
             this.onFlushRequest();
           }
         }
@@ -189,6 +193,7 @@ export class EditorTracker implements vscode.Disposable {
           const newRel = vscode.workspace.asRelativePath(newUri, false);
           this.model.renameFile(oldRel, newRel);
         }
+        this.onFilesChanged?.();
       })
     );
 
@@ -199,6 +204,14 @@ export class EditorTracker implements vscode.Disposable {
           const rel = vscode.workspace.asRelativePath(uri, false);
           this.model.deleteFile(rel);
         }
+        this.onFilesChanged?.();
+      })
+    );
+
+    // 9. Document closed -> clean up pending symbol timers
+    this.disposables.push(
+      vscode.workspace.onDidCloseTextDocument((doc) => {
+        this.symbolTracker?.onDocumentClosed(doc.uri);
       })
     );
 

@@ -119,4 +119,22 @@ describe('ActivityModel', () => {
     assert.equal(model.setGitContext('feature/x', 'backend', t0 + 2000, true), true);
     assert.equal(model.getSessions().length, 2);
   });
+
+  it('updates session.files[] on renameFile and preserves previousSnapshot on midnight rollover', () => {
+    const tDay1 = new Date(2026, 11, 14, 23, 59, 0).getTime();
+    const tDay2 = new Date(2026, 11, 15, 0, 1, 0).getTime();
+
+    const model = new ActivityModel('ws-1', tDay1);
+    model.recordEdit('src/old.ts', 3, 0, tDay1 + 1000);
+    model.renameFile('src/old.ts', 'src/new.ts');
+    assert.ok(model.getCurrentSession()?.files?.includes('src/new.ts'));
+    assert.ok(!model.getCurrentSession()?.files?.includes('src/old.ts'));
+
+    const rollover = model.checkMidnightRollover(tDay2);
+    assert.equal(rollover.rolledOver, true);
+    assert.equal(rollover.oldDate, '2026-12-14');
+    assert.equal(rollover.newDate, '2026-12-15');
+    assert.ok(rollover.previousSnapshot?.files['src/new.ts']);
+    assert.equal(model.getAllFiles().size, 0);
+  });
 });

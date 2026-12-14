@@ -43,6 +43,7 @@ export class StatusBarController implements vscode.Disposable {
     const filesCount = Object.keys(snapshot.files).length;
     const branch = this.gitTracker ? this.gitTracker.getCurrentBranch() : this.activityModel.getCurrentBranch();
     const uncommittedCount = this.gitTracker ? this.gitTracker.getUncommittedTouchedFiles().length : 0;
+    const openNextSteps = this.activityModel.getOpenNextStepsCount();
 
     let totalEdits = 0;
     for (const stats of Object.values(snapshot.files)) {
@@ -69,6 +70,9 @@ export class StatusBarController implements vscode.Disposable {
     tooltip.appendMarkdown(`- Sessions: \`${snapshot.sessions.length}\`\n`);
     if (uncommittedCount > 0) {
       tooltip.appendMarkdown(`- Uncommitted touched files: \`${uncommittedCount}\`\n`);
+    }
+    if (openNextSteps > 0) {
+      tooltip.appendMarkdown(`- Open next steps: \`${openNextSteps}\`\n`);
     }
     tooltip.appendMarkdown(`\n*Click to open Timeline*`);
     this.item.tooltip = tooltip;

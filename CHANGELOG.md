@@ -7,9 +7,32 @@ Record of changes, enhancements, and milestones across versions of DevLog Studio
 ## [Unreleased]
 
 ### Planned
-- **Phase 8:** Session context resumption (reopening files at saved cursor lines) and private gutter notes.
 - **Phase 9:** Terminal command tracking with secret redaction, debug session metrics, and privacy auditing.
 - **Phase 10:** Hardening, comprehensive performance profiling, and dual distribution to VS Code Marketplace and Open VSX.
+
+---
+
+## [0.4.1] - 2026-12-14
+
+### Fixed & Improved
+- **Midnight Rollover Data Integrity (`src/core/activityModel.ts`, `src/tracking/editorTracker.ts`):** `checkMidnightRollover()` now captures `previousSnapshot` before clearing state so yesterday's unsaved activity tail is flushed safely before starting the new day.
+- **Local Time Consistency (`activityModel.ts`, `store.ts`, `merge.ts`, `migrate.ts`):** Standardized all date keys on `getLocalDateString()` to eliminate UTC vs. local-time mismatches.
+- **Cross-Day Notes Persistence (`src/storage/store.ts`, `src/core/activityModel.ts`):** Unfinished notes and next steps from prior days are now carried over on startup (`loadOpenNotesFromRecentDays()`).
+- **Storage Concurrency & Export (`src/storage/store.ts`):** Added an in-flight `flushPromise` coalescer to prevent concurrent `.tmp` write races, skipped unnecessary disk flushes on blur when clean, and included monthly `summaries/` in `exportAll()`.
+- **File Rename Sync & Async UI (`src/core/activityModel.ts`, `src/ui/timelineProvider.ts`):** `renameFile()` now updates `session.files[]`, `SymbolTracker` guards against `document.isClosed`, and `TimelineProvider` uses async `fs.promises.access` and parallel `Promise.all` day loading.
+- **UX & Codebase Cleanliness (`src/commands/`, `src/extension.ts`, `package.json`):** Extracted `dataCommands.ts` and `noteCommands.ts` out of `extension.ts`, grouped editor right-click actions under a single **DevLog Studio** submenu, and refreshed `Notes` on `clearData`.
+
+---
+
+## [0.4.0] - 2026-12-12
+
+### Added
+- **Resume View & Notes to Self (Phase 8):**
+  - **Resume Last Session (`src/features/resume.ts`):** Added `devlogstudio.resumeLastSession` (`Ctrl+Alt+R` / `Cmd+Alt+R`) with a multi-select QuickPick pre-checking top edited files, saved cursor restoration + centered `revealRange`, missing-file reporting, branch-mismatch confirmation, and pending next-step count. Added optional once-per-day startup prompt (`devlogstudio.resume.promptOnStartup`).
+  - **Line-Anchored Notes & Next Steps (`src/features/notes.ts`, `src/core/noteAnchor.ts`):** Added `devlogstudio.addNote` (`Ctrl+Alt+N` / `Cmd+Alt+N`, editor context menu, `!` prefix for next steps) and `devlogstudio.addNextStep`, with live line shifting on edits and automatic ±50-line / full-file re-anchoring on open (`stale` flag if missing).
+  - **Gutter Markers & Sidebar View (`src/ui/notesDecorations.ts`, `src/ui/notesProvider.ts`):** Added custom SVG gutter icons (`media/note-icon.svg`, `media/next-icon.svg`, `media/stale-icon.svg`) with combined Markdown hover tooltips, plus the pinned **Notes & Next Steps** sidebar view (`devlogstudio.notes`) with *Toggle Done*, *Edit*, and *Delete* actions.
+  - **Status Bar & Standup Integration (`src/ui/statusBar.ts`, `src/core/standupBuilder.ts`):** Shows open next-step counts in the Status Bar tooltip and optionally includes saved notes in standups via `devlogstudio.notes.includeInStandup`.
+  - **Unit Tests:** Added `test/unit/noteAnchor.test.ts` covering line shifting, exact/nearby/full-file re-anchoring, and stale detection.
 
 ---
 

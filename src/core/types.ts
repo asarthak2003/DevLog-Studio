@@ -63,6 +63,7 @@ export interface UserNote {
   kind: 'note' | 'next';
   done: boolean;
   branch?: string;
+  stale?: boolean;
 }
 
 export interface HeartbeatResult {
