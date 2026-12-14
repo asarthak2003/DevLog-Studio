@@ -18,6 +18,7 @@ export interface StandupOptions {
   maxFiles?: number;
   format: StandupFormat;
   template?: string;
+  includeNotes?: boolean;
 }
 
 export interface ProjectSummary {
@@ -32,6 +33,7 @@ export interface ProjectSummary {
   functions: string[];
   commits: string[];
   uncommittedFiles: string[];
+  notes: string[];
 }
 
 const DEFAULT_MAX_FILES = 8;
@@ -60,7 +62,14 @@ export function buildStandupText(
   options: StandupOptions
 ): string | null {
   const summaries = projects
-    .map((p) => summarizeProject(p, options.minTouchSeconds, options.maxFiles ?? DEFAULT_MAX_FILES))
+    .map((p) =>
+      summarizeProject(
+        p,
+        options.minTouchSeconds,
+        options.maxFiles ?? DEFAULT_MAX_FILES,
+        options.includeNotes ?? false
+      )
+    )
     .filter((s): s is ProjectSummary => s !== null);
 
   if (summaries.length === 0) {
@@ -88,12 +97,14 @@ export function buildStandupText(
 export function summarizeProject(
   project: ProjectDayLogs,
   minTouchSeconds: number,
-  maxFiles: number = DEFAULT_MAX_FILES
+  maxFiles: number = DEFAULT_MAX_FILES,
+  includeNotes = false
 ): ProjectSummary | null {
   const minTouchMs = Math.max(0, minTouchSeconds) * 1000;
   const mergedFiles = new Map<string, FileStats>();
   const branchSet = new Set<string>();
   const commitSet = new Set<string>();
+  const noteSet = new Set<string>();
   let totalSessions = 0;
 
   for (const day of project.days) {
@@ -138,6 +149,15 @@ export function summarizeProject(
         const msg = typeof evt.subject === 'string' ? evt.subject : typeof evt.message === 'string' ? evt.message : '';
         if (msg.trim()) {
           commitSet.add(formatCommitSubjectWithPR(msg.trim()));
+        }
+      }
+    }
+
+    if (includeNotes && day.notes) {
+      for (const n of day.notes) {
+        if (n.text && n.text.trim()) {
+          const prefix = n.kind === 'next' ? (n.done ? '[done] ' : '[next] ') : '';
+          noteSet.add(`${prefix}${n.text.trim()}`);
         }
       }
     }
@@ -223,6 +243,7 @@ export function summarizeProject(
     functions,
     commits: Array.from(commitSet),
     uncommittedFiles: project.uncommittedFiles || [],
+    notes: Array.from(noteSet),
   };
 }
 
@@ -246,6 +267,9 @@ function renderMarkdown(summaries: ProjectSummary[], dateLabel: string): string 
     }
     if (s.uncommittedFiles.length > 0) {
       lines.push(`- Uncommitted in progress: ${formatUncommittedList(s.uncommittedFiles)}`);
+    }
+    if (s.notes.length > 0) {
+      lines.push(`- Notes: ${s.notes.join('; ')}`);
     }
   }
   return lines.join('\n');
@@ -272,6 +296,9 @@ function renderPlain(summaries: ProjectSummary[], dateLabel: string): string {
     if (s.uncommittedFiles.length > 0) {
       lines.push(`- Uncommitted in progress: ${formatUncommittedList(s.uncommittedFiles)}`);
     }
+    if (s.notes.length > 0) {
+      lines.push(`- Notes: ${s.notes.join('; ')}`);
+    }
   }
   return lines.join('\n');
 }
@@ -296,6 +323,9 @@ function renderSlack(summaries: ProjectSummary[], dateLabel: string): string {
     }
     if (s.uncommittedFiles.length > 0) {
       lines.push(`• Uncommitted in progress: ${formatUncommittedList(s.uncommittedFiles)}`);
+    }
+    if (s.notes.length > 0) {
+      lines.push(`• Notes: ${s.notes.join('; ')}`);
     }
   }
   return lines.join('\n');

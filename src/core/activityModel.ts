@@ -1,9 +1,11 @@
-import { DayLog, FileStats, Session, TimelineEvent } from './types';
+import { getLocalDateString } from '../util/time';
+import { DayLog, FileStats, Session, TimelineEvent, UserNote } from './types';
 
 export class ActivityModel {
   private files: Map<string, FileStats> = new Map();
   private sessions: Session[] = [];
   private events: TimelineEvent[] = [];
+  private notes: UserNote[] = [];
   private currentSession: Session | null = null;
   private currentBranch?: string;
   private currentRepo?: string;
@@ -15,7 +17,7 @@ export class ActivityModel {
 
   constructor(workspaceId = 'default', now = Date.now()) {
     this.workspaceId = workspaceId;
-    this.dateString = new Date(now).toISOString().slice(0, 10);
+    this.dateString = getLocalDateString(new Date(now));
     this.startNewSession(now);
   }
 
@@ -252,6 +254,61 @@ export class ActivityModel {
       this.files.set(newPath, existing);
       this.dirty = true;
     }
+    for (const session of this.sessions) {
+      if (session.files && session.files.includes(oldPath)) {
+        session.files = session.files.map((f) => (f === oldPath ? newPath : f));
+        this.dirty = true;
+      }
+    }
+    for (const note of this.notes) {
+      if (note.file === oldPath) {
+        note.file = newPath;
+        this.dirty = true;
+      }
+    }
+  }
+
+  public mergeCarriedNotes(carriedNotes: UserNote[]): void {
+    if (carriedNotes.length === 0) return;
+    const existingIds = new Set(this.notes.map((n) => n.id));
+    for (const note of carriedNotes) {
+      if (!existingIds.has(note.id)) {
+        this.notes.push({ ...note });
+        existingIds.add(note.id);
+      }
+    }
+  }
+
+  public addNote(note: UserNote): void {
+    this.notes.push({ ...note });
+    this.dirty = true;
+  }
+
+  public getNotes(): UserNote[] {
+    return this.notes;
+  }
+
+  public updateNote(
+    id: string,
+    patch: Partial<Pick<UserNote, 'text' | 'done' | 'kind' | 'line' | 'stale' | 'file'>>
+  ): boolean {
+    const found = this.notes.find((n) => n.id === id);
+    if (!found) return false;
+    Object.assign(found, patch);
+    this.dirty = true;
+    return true;
+  }
+
+  public deleteNote(id: string): boolean {
+    const idx = this.notes.findIndex((n) => n.id === id);
+    if (idx === -1) return false;
+    this.notes.splice(idx, 1);
+    this.dirty = true;
+    return true;
+  }
+
+  public getOpenNextStepsCount(): number {
+    return this.notes.filter((n) => n.kind === 'next' && !n.done).length;
   }
 
   public deleteFile(file: string): void {
@@ -284,6 +341,7 @@ export class ActivityModel {
     }
     this.sessions = log.sessions ? log.sessions.map((s) => ({ ...s, files: s.files ? [...s.files] : undefined })) : [];
     this.events = log.events ? log.events.map((e) => ({ ...e })) : [];
+    this.notes = log.notes ? log.notes.map((n) => ({ ...n })) : [];
     this.currentSession = this.sessions.length > 0 ? this.sessions[this.sessions.length - 1] : null;
     this.dirty = false;
   }
@@ -293,31 +351,40 @@ export class ActivityModel {
    * preserving object references held by trackers and UI providers.
    */
   public reset(now = Date.now()): void {
-    this.dateString = new Date(now).toISOString().slice(0, 10);
+    this.dateString = getLocalDateString(new Date(now));
     this.files.clear();
     this.sessions = [];
     this.events = [];
+    this.notes = [];
     this.currentSession = null;
     this.dirty = false;
   }
 
   /**
-   * Midnight rollover: checks if current timestamp has crossed into a new date.
-   * If crossed, returns rollover info so old day can be flushed and a fresh day started.
+   * Midnight rollover: checks if current timestamp has crossed into a new local date.
+   * Captures previousSnapshot BEFORE clearing so callers can flush yesterday's tail safely.
    */
-  public checkMidnightRollover(now = Date.now()): { rolledOver: boolean; oldDate: string; newDate: string } {
-    const currentDate = new Date(now).toISOString().slice(0, 10);
+  public checkMidnightRollover(now = Date.now()): {
+    rolledOver: boolean;
+    oldDate: string;
+    newDate: string;
+    previousSnapshot?: DayLog;
+  } {
+    const currentDate = getLocalDateString(new Date(now));
     if (currentDate !== this.dateString) {
       const oldDate = this.dateString;
+      const previousSnapshot = this.getSnapshot();
       this.dateString = currentDate;
       // End current session at midnight and start fresh in the new day
       this.files.clear();
       this.sessions = [];
       this.events = [];
+      // Carry forward unfinished notes into the new day so next steps stay visible
+      this.notes = this.notes.filter((n) => !n.done).map((n) => ({ ...n }));
       this.currentSession = null;
       this.startNewSession(now);
       this.dirty = true;
-      return { rolledOver: true, oldDate, newDate: currentDate };
+      return { rolledOver: true, oldDate, newDate: currentDate, previousSnapshot };
     }
     return { rolledOver: false, oldDate: this.dateString, newDate: this.dateString };
   }
@@ -335,6 +402,7 @@ export class ActivityModel {
       sessions: this.sessions.map((s) => ({ ...s, files: s.files ? [...s.files] : undefined })),
       files: filesRecord,
       events: this.events.map((e) => ({ ...e })),
+      notes: this.notes.length > 0 ? this.notes.map((n) => ({ ...n })) : undefined,
     };
   }
 

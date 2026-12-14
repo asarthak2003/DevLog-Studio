@@ -104,6 +104,10 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | `devlogstudio.symbols.enabled` | `boolean` | `true` | Attribute edits to containing functions, methods, and classes via document symbol providers. |
 | `devlogstudio.symbols.debounceMs` | `number` | `1500` | Debounce delay (ms) before querying document symbols after edits. |
 | `devlogstudio.timeline.groupBy` | `string` | `"branch"` | Group Timeline sessions by Git `branch` or display `session` nodes directly under each day. |
+| `devlogstudio.uncommitted.showAll` | `boolean` | `false` | Show all uncommitted Git files instead of only files touched during tracked activity. |
+| `devlogstudio.resume.promptOnStartup` | `boolean` | `false` | Show a once-per-day startup prompt offering to resume your last coding session. |
+| `devlogstudio.notes.storeAnchorText` | `boolean` | `true` | Store up to 80 characters of the anchored line to re-align notes after edits. |
+| `devlogstudio.notes.includeInStandup` | `boolean` | `false` | Include saved notes and next steps in generated standup summaries. |
 
 *Default ignore patterns:*
 `**/node_modules/**`, `**/.git/**`, `**/dist/**`, `**/out/**`, `**/build/**`, `**/*.lock`, `**/package-lock.json`, `**/*.min.*`.
@@ -121,8 +125,8 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | **5** | **Standup Export & Status Bar (MVP):** One-click deterministic standup summary generator (Markdown/Slack) | **Available** |
 | **6** | **Symbol-Level Tracking:** Function and class attribution ("you edited `TokenStore.refresh`") | **Available** |
 | **7** | **Git Integration:** Branch-partitioned sessions, commit events, and uncommitted changes list | **Available** |
-| **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | *Next* |
-| **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | *Coming Soon* |
+| **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | **Available** |
+| **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | *Next* |
 
 ---
 

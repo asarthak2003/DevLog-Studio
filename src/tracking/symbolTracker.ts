@@ -44,6 +44,17 @@ export class SymbolTracker implements vscode.Disposable {
     return this.providerRequestCount;
   }
 
+  public onDocumentClosed(uri: vscode.Uri): void {
+    const uriKey = uri.toString();
+    const timer = this.timersByUri.get(uriKey);
+    if (timer) {
+      clearTimeout(timer);
+      this.timersByUri.delete(uriKey);
+    }
+    this.dirtyLinesByUri.delete(uriKey);
+    this.cacheByUri.delete(uriKey);
+  }
+
   public onEdit(
     document: vscode.TextDocument,
     changes: readonly vscode.TextDocumentContentChangeEvent[],
@@ -96,7 +107,7 @@ export class SymbolTracker implements vscode.Disposable {
     const relativePath = this.relativePathByUri.get(uriKey);
     this.dirtyLinesByUri.delete(uriKey);
 
-    if (!lines || lines.length === 0 || !relativePath || this.model.isTrackingPaused()) {
+    if (document.isClosed || !lines || lines.length === 0 || !relativePath || this.model.isTrackingPaused()) {
       return;
     }
 

@@ -109,6 +109,7 @@ export async function runGenerateStandup(
   const minTouchSeconds = config.get<number>('minTouchSeconds', 5);
   const maxFiles = config.get<number>('standup.maxFiles', 8);
   const template = config.get<string>('standup.template', '');
+  const includeNotes = config.get<boolean>('notes.includeInStandup', false);
 
   const output = buildStandupText(projects, {
     dateLabel: range.label,
@@ -116,6 +117,7 @@ export async function runGenerateStandup(
     maxFiles,
     format: formatPick.format,
     template,
+    includeNotes,
   });
 
   if (!output) {
