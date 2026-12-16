@@ -7,13 +7,16 @@ import { HeartbeatTracker } from './core/heartbeat';
 import { IgnoreFilter } from './core/ignore';
 import { AnySymbolLike, findSymbolLineByPath } from './core/symbolResolver';
 import { DayLog, WorkspaceInfo } from './core/types';
+import { isWorkspaceIgnored } from './features/privacy';
 import { maybePromptResumeOnStartup, runResumeLastSession } from './features/resume';
 import { runGenerateStandup } from './features/standup';
 import { runRetentionJob } from './storage/retention';
 import { Store } from './storage/store';
+import { DebugTaskTracker } from './tracking/debugTaskTracker';
 import { EditorTracker } from './tracking/editorTracker';
 import { GitTracker } from './tracking/gitTracker';
 import { SymbolTracker } from './tracking/symbolTracker';
+import { TerminalTracker } from './tracking/terminalTracker';
 import { NotesDecorations } from './ui/notesDecorations';
 import { NotesProvider } from './ui/notesProvider';
 import { StatusBarController } from './ui/statusBar';
@@ -49,12 +52,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const symbolsEnabled = config.get<boolean>('symbols.enabled', true);
   const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
 
+  const ignoredWorkspaces = config.get<string[]>('ignoreWorkspaces', []);
+
   // 3. Resolve workspace identity
   const primaryFolder = vscode.workspace.workspaceFolders?.[0];
   const folderUriString = primaryFolder?.uri.toString();
   const workspaceId = getWorkspaceId(folderUriString);
   const workspaceName = primaryFolder?.name || '(no workspace)';
   const folderPath = primaryFolder?.uri.fsPath || '';
+
+  const workspaceIgnored = isWorkspaceIgnored(workspaceId, folderPath, ignoredWorkspaces);
 
   const workspaceInfo: WorkspaceInfo = {
     id: workspaceId,
@@ -70,6 +77,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   // 5. Initialize in-memory activity model and restore today's data + carried-over open notes
   activityModel = new ActivityModel(workspaceId);
+  if (workspaceIgnored) {
+    activityModel.setPaused(true);
+    logger.info(`Workspace "${workspaceName}" [${workspaceId}] is excluded via devlogstudio.ignoreWorkspaces.`);
+  }
   try {
     const existingToday = await store.loadToday(workspaceId);
     if (existingToday) {
@@ -175,6 +186,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   );
   context.subscriptions.push(editorTracker);
+
+  const terminalTracker = new TerminalTracker(context, activityModel, () => {
+    store?.markDirty();
+    timelineProvider.scheduleRefresh();
+  });
+  const debugTaskTracker = new DebugTaskTracker(activityModel, () => {
+    store?.markDirty();
+    timelineProvider.scheduleRefresh();
+  });
+  context.subscriptions.push(terminalTracker, debugTaskTracker);
 
   // 9. Register commands
   context.subscriptions.push(
@@ -320,6 +341,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       if (e.affectsConfiguration('devlogstudio.notes.showInlineHint')) {
         notesDecorations.refreshAllVisibleEditors();
+      }
+      if (e.affectsConfiguration('devlogstudio.ignoreWorkspaces') && activityModel) {
+        const excluded = isWorkspaceIgnored(
+          workspaceId,
+          folderPath,
+          updated.get<string[]>('ignoreWorkspaces', [])
+        );
+        activityModel.setPaused(excluded);
+        timelineProvider.updateViewHeader();
+        statusBar.update(true);
       }
     })
   );

@@ -2,7 +2,7 @@
   "name": "devlogstudio",
   "displayName": "DevLog Studio",
   "description": "Local-only activity tracking, automatic standups, and resume-context for developers.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "license": "SEE LICENSE IN LICENSE",
   "publisher": "asarthak2003",
   "engines": {
@@ -397,6 +397,16 @@
         "command": "devlogstudio.deleteNoteById",
         "title": "Delete Note by ID",
         "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.whatDoesDevLogStore",
+        "title": "What Does DevLog Store?",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.stopTrackingWorkspace",
+        "title": "Stop Tracking This Workspace",
+        "category": "DevLog Studio"
       }
     ],
     "keybindings": [
@@ -569,6 +579,53 @@
           "scope": "window",
           "description": "Include saved notes and next steps in generated standup summaries.",
           "markdownDescription": "When enabled (`true`), **Generate Standup** includes a `- Notes:` line listing saved notes and next steps from the selected date range. Default is `false`."
+        },
+        "devlogstudio.terminal.mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "namesOnly",
+            "full"
+          ],
+          "default": "off",
+          "scope": "window",
+          "description": "Controls whether shell-integrated terminal commands are recorded locally.",
+          "markdownDescription": "Opt-in terminal command tracking mode: `off` (default, nothing recorded), `namesOnly` (executable + subcommand only, e.g. `npm test`), or `full` (full command line after automatic secret redaction)."
+        },
+        "devlogstudio.terminal.redactPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "window",
+          "description": "Additional custom regex patterns to mask with *** in recorded terminal commands.",
+          "markdownDescription": "Optional array of JavaScript regular expression strings. Any matching text in terminal commands (when `devlogstudio.terminal.mode` is `full`) is replaced with `***` before storage."
+        },
+        "devlogstudio.terminal.excludeCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "ssh",
+            "gpg",
+            "pass",
+            "aws configure"
+          ],
+          "scope": "window",
+          "description": "Commands that are never recorded in DevLog Studio.",
+          "markdownDescription": "List of command prefixes that are completely excluded from terminal tracking regardless of `devlogstudio.terminal.mode`."
+        },
+        "devlogstudio.ignoreWorkspaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "window",
+          "description": "Workspace folder paths or workspace IDs excluded from DevLog Studio tracking.",
+          "markdownDescription": "List of workspace folder paths or 12-character DevLog workspace IDs where tracking is disabled. Use **DevLog Studio: Stop Tracking This Workspace** to add the current workspace."
         }
       }
     }

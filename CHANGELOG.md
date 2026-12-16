@@ -7,8 +7,19 @@ Record of changes, enhancements, and milestones across versions of DevLog Studio
 ## [Unreleased]
 
 ### Planned
-- **Phase 9:** Terminal command tracking with secret redaction, debug session metrics, and privacy auditing.
-- **Phase 10:** Hardening, comprehensive performance profiling, and dual distribution to VS Code Marketplace and Open VSX.
+- **Phase 10:** Comprehensive integration testing, performance profiling, 128×128 PNG icon, walkthrough, and dual distribution to VS Code Marketplace and Open VSX.
+
+---
+
+## [0.5.0] - 2026-12-16
+
+### Added
+- **Terminal, Debug, Tasks & Privacy Controls (Phase 9):**
+  - **Opt-In Terminal Tracking (`src/tracking/terminalTracker.ts`, `src/core/redact.ts`, `src/core/classify.ts`):** Shell-integration command tracking (`off` by default, `namesOnly`, or `full` with layered secret redaction for tokens, passwords, URLs with credentials, env assignments, high-entropy strings, and custom regexes), low-confidence downgrade to `namesOnly`, 1-minute consecutive duplicate collapsing, and 500-event/day cap.
+  - **Debug & Task Tracking (`src/tracking/debugTaskTracker.ts`):** Records debug session durations/breakpoint counts and task runs/exit codes.
+  - **Timeline & Standup Activity (`src/ui/timelineProvider.ts`, `src/core/standupBuilder.ts`):** Added collapsed `Activity` group per session in Timeline and derived test-run / debug-session summaries in Standups.
+  - **Privacy Controls (`src/features/privacy.ts`, `src/commands/dataCommands.ts`):** Added **`What Does DevLog Store?`** (`devlogstudio.whatDoesDevLogStore`), **`Stop Tracking This Workspace`** (`devlogstudio.stopTrackingWorkspace` / `devlogstudio.ignoreWorkspaces`), and **`Clear Today Only`** inside `devlogstudio.clearData`.
+  - **Unit Tests:** Added `test/unit/redact.test.ts` covering 20+ command redaction cases and command classification.
 
 ---
 

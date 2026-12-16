@@ -1,4 +1,4 @@
-import { DayLog, FileStats, Session, SymbolStats } from '../core/types';
+import { DayLog, FileStats, Session, SymbolStats, TimelineEvent } from '../core/types';
 
 export interface ProjectNode {
   kind: 'project';
@@ -81,6 +81,23 @@ export interface SymbolNode {
   deleted: boolean;
 }
 
+export interface ActivityGroupNode {
+  kind: 'activityGroup';
+  workspaceId: string;
+  date: string;
+  sessionId: string;
+  events: TimelineEvent[];
+}
+
+export interface ActivityEventNode {
+  kind: 'activityEvent';
+  workspaceId: string;
+  date: string;
+  sessionId: string;
+  event: TimelineEvent;
+  index: number;
+}
+
 export interface MoreFilesNode {
   kind: 'moreFiles';
   workspaceId: string;
@@ -96,6 +113,8 @@ export type TimelineNode =
   | BranchNode
   | CommitNode
   | SessionNode
+  | ActivityGroupNode
+  | ActivityEventNode
   | FileNode
   | SymbolNode
   | MoreFilesNode;

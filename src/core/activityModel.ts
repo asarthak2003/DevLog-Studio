@@ -112,6 +112,32 @@ export class ActivityModel {
 
   public recordEvent(event: TimelineEvent): void {
     if (this.isPaused) return;
+
+    // Collapse consecutive identical terminal commands within 60 seconds
+    if (event.type === 'terminal' && this.events.length > 0) {
+      const last = this.events[this.events.length - 1];
+      if (
+        last.type === 'terminal' &&
+        last.command === event.command &&
+        Math.abs(event.time - last.time) <= 60_000
+      ) {
+        const prevCount = typeof last.count === 'number' ? last.count : 1;
+        last.count = prevCount + 1;
+        last.time = event.time;
+        last.exitCode = event.exitCode;
+        if (typeof event.exitCode === 'number' && event.exitCode !== 0) {
+          last.lastFailed = true;
+        }
+        this.dirty = true;
+        return;
+      }
+    }
+
+    // Cap events per day to prevent memory/disk bloat from watcher loops
+    if (this.events.length >= 500) {
+      return;
+    }
+
     this.events.push(event);
     this.dirty = true;
   }

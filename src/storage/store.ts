@@ -296,6 +296,22 @@ export class Store implements vscode.Disposable {
     };
   }
 
+  public async clearToday(workspaceId: string): Promise<void> {
+    const today = getLocalDateString();
+    const folderUri = vscode.Uri.joinPath(this.baseStorageUri, 'data', workspaceId);
+    try {
+      const entries = await vscode.workspace.fs.readDirectory(folderUri);
+      for (const [name, type] of entries) {
+        if (type === vscode.FileType.File && name.startsWith(`${today}.`)) {
+          await vscode.workspace.fs.delete(vscode.Uri.joinPath(folderUri, name), { useTrash: false });
+        }
+      }
+    } catch {
+      // folder may not exist
+    }
+    this.isDirty = false;
+  }
+
   public async clearData(workspaceId?: string): Promise<void> {
     const indexUri = vscode.Uri.joinPath(this.baseStorageUri, 'index.json');
 

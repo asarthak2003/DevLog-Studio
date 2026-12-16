@@ -108,6 +108,10 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | `devlogstudio.resume.promptOnStartup` | `boolean` | `false` | Show a once-per-day startup prompt offering to resume your last coding session. |
 | `devlogstudio.notes.storeAnchorText` | `boolean` | `true` | Store up to 80 characters of the anchored line to re-align notes after edits. |
 | `devlogstudio.notes.includeInStandup` | `boolean` | `false` | Include saved notes and next steps in generated standup summaries. |
+| `devlogstudio.terminal.mode` | `string` | `"off"` | Opt-in shell-integrated terminal tracking (`off`, `namesOnly`, or `full` redacted). |
+| `devlogstudio.terminal.redactPatterns` | `array` | `[]` | Custom regex patterns masked with `***` in recorded terminal commands. |
+| `devlogstudio.terminal.excludeCommands` | `array` | `[...defaults]` | Command prefixes never recorded (`ssh`, `gpg`, `pass`, `aws configure`). |
+| `devlogstudio.ignoreWorkspaces` | `array` | `[]` | Workspace paths or IDs excluded from tracking. |
 
 *Default ignore patterns:*
 `**/node_modules/**`, `**/.git/**`, `**/dist/**`, `**/out/**`, `**/build/**`, `**/*.lock`, `**/package-lock.json`, `**/*.min.*`.
@@ -126,7 +130,8 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | **6** | **Symbol-Level Tracking:** Function and class attribution ("you edited `TokenStore.refresh`") | **Available** |
 | **7** | **Git Integration:** Branch-partitioned sessions, commit events, and uncommitted changes list | **Available** |
 | **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | **Available** |
-| **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | *Next* |
+| **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | **Available** |
+| **10** | **Testing, Polish & Publishing:** Integration tests, walkthrough, PNG icon, and v1.0 release | *Next* |
 
 ---
 

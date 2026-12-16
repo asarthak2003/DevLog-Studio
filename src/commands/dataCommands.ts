@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
+import { showWhatDoesDevLogStore, stopTrackingCurrentWorkspace } from '../features/privacy';
 import { Store } from '../storage/store';
 import { logger } from '../util/logger';
 
@@ -51,15 +52,32 @@ export function registerDataCommands(deps: DataCommandDeps): vscode.Disposable[]
       }
     }),
 
+    vscode.commands.registerCommand('devlogstudio.whatDoesDevLogStore', async () => {
+      await showWhatDoesDevLogStore(store, workspaceId, workspaceName);
+    }),
+
+    vscode.commands.registerCommand('devlogstudio.stopTrackingWorkspace', async () => {
+      await stopTrackingCurrentWorkspace(workspaceId, workspaceName, folderPath, activityModel, onAfterClear);
+    }),
+
     vscode.commands.registerCommand('devlogstudio.clearData', async () => {
       const workspaces = await store.listWorkspaces();
       type WorkspaceClearPick = vscode.QuickPickItem & {
-        action: 'one' | 'all';
+        action: 'today' | 'one' | 'all';
         targetId?: string;
         targetName?: string;
       };
 
-      const items: WorkspaceClearPick[] = [];
+      const items: WorkspaceClearPick[] = [
+        {
+          label: `$(calendar) Clear Today Only (${workspaceName})`,
+          description: `[${workspaceId}]`,
+          detail: 'Delete only today’s recorded activity for the current workspace',
+          action: 'today',
+          targetId: workspaceId,
+          targetName: workspaceName,
+        },
+      ];
       if (!workspaces.some((w) => w.id === workspaceId)) {
         items.push({
           label: `$(folder) ${workspaceName} (current)`,
@@ -97,7 +115,20 @@ export function registerDataCommands(deps: DataCommandDeps): vscode.Disposable[]
       });
       if (!picked) return;
 
-      if (picked.action === 'all') {
+      if (picked.action === 'today') {
+        const confirmation = await vscode.window.showWarningMessage(
+          `Delete today's DevLog tracking data for "${workspaceName}"?`,
+          { modal: true },
+          'Clear Today'
+        );
+        if (confirmation !== 'Clear Today') return;
+
+        await store.clearToday(workspaceId);
+        activityModel.reset();
+        onAfterClear();
+        vscode.window.showInformationMessage(`DevLog Studio: Today's data for "${workspaceName}" cleared.`);
+        logger.info(`Cleared today's storage data for workspace: ${workspaceId}`);
+      } else if (picked.action === 'all') {
         const confirmation = await vscode.window.showWarningMessage(
           'Are you sure you want to delete ALL stored DevLog tracking history across every workspace?',
           { modal: true },

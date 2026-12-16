@@ -34,6 +34,9 @@ export interface ProjectSummary {
   commits: string[];
   uncommittedFiles: string[];
   notes: string[];
+  testRuns: number;
+  testFailures: number;
+  debugSessions: number;
 }
 
 const DEFAULT_MAX_FILES = 8;
@@ -106,6 +109,9 @@ export function summarizeProject(
   const commitSet = new Set<string>();
   const noteSet = new Set<string>();
   let totalSessions = 0;
+  let testRuns = 0;
+  let testFailures = 0;
+  let debugSessions = 0;
 
   for (const day of project.days) {
     totalSessions += day.sessions.length;
@@ -149,6 +155,14 @@ export function summarizeProject(
         const msg = typeof evt.subject === 'string' ? evt.subject : typeof evt.message === 'string' ? evt.message : '';
         if (msg.trim()) {
           commitSet.add(formatCommitSubjectWithPR(msg.trim()));
+        }
+      } else if (evt.type === 'debug') {
+        debugSessions += 1;
+      } else if ((evt.type === 'terminal' || evt.type === 'task') && evt.category === 'test') {
+        const cnt = typeof evt.count === 'number' ? evt.count : 1;
+        testRuns += cnt;
+        if (evt.lastFailed || (typeof evt.exitCode === 'number' && evt.exitCode !== 0)) {
+          testFailures += 1;
         }
       }
     }
@@ -244,6 +258,9 @@ export function summarizeProject(
     commits: Array.from(commitSet),
     uncommittedFiles: project.uncommittedFiles || [],
     notes: Array.from(noteSet),
+    testRuns,
+    testFailures,
+    debugSessions,
   };
 }
 
@@ -270,6 +287,10 @@ function renderMarkdown(summaries: ProjectSummary[], dateLabel: string): string 
     }
     if (s.notes.length > 0) {
       lines.push(`- Notes: ${s.notes.join('; ')}`);
+    }
+    const activitySummary = formatActivityLine(s);
+    if (activitySummary) {
+      lines.push(`- Activity: ${activitySummary}`);
     }
   }
   return lines.join('\n');
@@ -299,6 +320,10 @@ function renderPlain(summaries: ProjectSummary[], dateLabel: string): string {
     if (s.notes.length > 0) {
       lines.push(`- Notes: ${s.notes.join('; ')}`);
     }
+    const activitySummary = formatActivityLine(s);
+    if (activitySummary) {
+      lines.push(`- Activity: ${activitySummary}`);
+    }
   }
   return lines.join('\n');
 }
@@ -327,8 +352,24 @@ function renderSlack(summaries: ProjectSummary[], dateLabel: string): string {
     if (s.notes.length > 0) {
       lines.push(`• Notes: ${s.notes.join('; ')}`);
     }
+    const activitySummary = formatActivityLine(s);
+    if (activitySummary) {
+      lines.push(`• Activity: ${activitySummary}`);
+    }
   }
   return lines.join('\n');
+}
+
+function formatActivityLine(s: ProjectSummary): string | null {
+  const parts: string[] = [];
+  if (s.testRuns > 0) {
+    const failPart = s.testFailures > 0 ? ` (${s.testFailures} failed)` : '';
+    parts.push(`Ran tests ${s.testRuns}×${failPart}`);
+  }
+  if (s.debugSessions > 0) {
+    parts.push(`${s.debugSessions} debug ${s.debugSessions === 1 ? 'session' : 'sessions'}`);
+  }
+  return parts.length > 0 ? parts.join(', ') : null;
 }
 
 function formatUncommittedList(files: string[]): string {
