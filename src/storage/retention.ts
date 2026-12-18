@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { logger } from '../util/logger';
+import { gzipJson } from './compact';
 import { createMonthlySummary } from './merge';
 import { Store } from './store';
 
@@ -55,8 +56,8 @@ export async function runRetentionJob(
         const summaryFolder = vscode.Uri.joinPath(baseUri, 'summaries', workspaceId);
         await vscode.workspace.fs.createDirectory(summaryFolder);
 
-        const summaryUri = vscode.Uri.joinPath(summaryFolder, `${month}.json`);
-        const bytes = Buffer.from(JSON.stringify(summary, null, 2), 'utf-8');
+        const summaryUri = vscode.Uri.joinPath(summaryFolder, `${month}.json.gz`);
+        const bytes = await gzipJson(summary);
         await vscode.workspace.fs.writeFile(summaryUri, bytes);
       }
 

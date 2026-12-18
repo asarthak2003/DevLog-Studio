@@ -18,6 +18,12 @@ export interface FileStats {
   lastCursor?: { line: number; character: number };
   lastVisibleRange?: { startLine: number; endLine: number };
   symbols?: Record<string, SymbolStats>;
+  manualLines?: number;
+  assistedLines?: number;
+  agentLines?: number;
+  needsReview?: boolean;
+  unreviewedRanges?: Array<{ startLine: number; endLine: number }>;
+  reviewMs?: number;
 }
 
 export interface SymbolStats {

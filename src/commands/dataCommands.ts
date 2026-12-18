@@ -60,6 +60,40 @@ export function registerDataCommands(deps: DataCommandDeps): vscode.Disposable[]
       await stopTrackingCurrentWorkspace(workspaceId, workspaceName, folderPath, activityModel, onAfterClear);
     }),
 
+    vscode.commands.registerCommand('devlogstudio.changeStorageFolder', async () => {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        openLabel: 'Select DevLog Data Folder',
+      });
+      if (!picked || picked.length === 0) return;
+
+      const targetUri = picked[0];
+      const cleanupChoice = await vscode.window.showQuickPick(
+        [
+          { label: 'Copy data & remove old VS Code Cache folder', deleteOld: true },
+          { label: 'Copy data & keep old folder as backup', deleteOld: false },
+        ],
+        { placeHolder: `Migrate DevLog data to "${targetUri.fsPath}"?` }
+      );
+      if (!cleanupChoice) return;
+
+      try {
+        await store.migrateToFolder(targetUri, cleanupChoice.deleteOld);
+        await vscode.workspace
+          .getConfiguration('devlogstudio')
+          .update('storagePath', targetUri.fsPath, vscode.ConfigurationTarget.Global);
+        onAfterClear();
+        vscode.window.showInformationMessage(
+          `DevLog Studio: Data migrated to "${targetUri.fsPath}".`
+        );
+      } catch (err) {
+        logger.error('Failed to migrate storage folder', err);
+        vscode.window.showErrorMessage('DevLog Studio: Failed to migrate storage folder. Check logs.');
+      }
+    }),
+
     vscode.commands.registerCommand('devlogstudio.clearData', async () => {
       const workspaces = await store.listWorkspaces();
       type WorkspaceClearPick = vscode.QuickPickItem & {

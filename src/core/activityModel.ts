@@ -1,4 +1,5 @@
 import { getLocalDateString } from '../util/time';
+import { LineRange, mergeLineRanges, subtractLineRange } from './editOrigin';
 import { DayLog, FileStats, Session, TimelineEvent, UserNote } from './types';
 
 export class ActivityModel {
@@ -192,6 +193,9 @@ export class ActivityModel {
     if (this.isPaused || ms <= 0 || !file) return;
     const stats = this.getOrCreateFileStats(file, now);
     stats.activeMs += ms;
+    if (stats.needsReview) {
+      stats.reviewMs = (stats.reviewMs || 0) + ms;
+    }
     stats.lastTouch = now;
     this.addFileToCurrentSession(file);
 
@@ -202,7 +206,14 @@ export class ActivityModel {
     this.dirty = true;
   }
 
-  public recordEdit(file: string, added: number, removed: number, now: number): void {
+  public recordEdit(
+    file: string,
+    added: number,
+    removed: number,
+    now: number,
+    origin: 'manual' | 'assisted' | 'agent' = 'manual',
+    affectedRanges: LineRange[] = []
+  ): void {
     if (this.isPaused || !file) return;
     const stats = this.getOrCreateFileStats(file, now);
     stats.editCount += 1;
@@ -211,10 +222,68 @@ export class ActivityModel {
     stats.lastTouch = now;
     this.addFileToCurrentSession(file);
 
+    const effectiveAdded = added > 0 ? added : 1;
+    if (origin === 'agent') {
+      stats.agentLines = (stats.agentLines || 0) + effectiveAdded;
+      stats.needsReview = true;
+      stats.unreviewedRanges = mergeLineRanges(stats.unreviewedRanges, affectedRanges);
+    } else if (origin === 'assisted') {
+      stats.assistedLines = (stats.assistedLines || 0) + effectiveAdded;
+      stats.needsReview = true;
+      stats.unreviewedRanges = mergeLineRanges(stats.unreviewedRanges, affectedRanges);
+    } else {
+      stats.manualLines = (stats.manualLines || 0) + added;
+      if (stats.needsReview && stats.unreviewedRanges && affectedRanges.length > 0) {
+        let remaining = stats.unreviewedRanges;
+        for (const r of affectedRanges) {
+          remaining = subtractLineRange(remaining, r.startLine, r.endLine);
+        }
+        stats.unreviewedRanges = remaining;
+        if (remaining.length === 0) {
+          stats.needsReview = false;
+        }
+      }
+    }
+
     if (this.currentSession) {
       this.currentSession.end = now;
     }
     this.dirty = true;
+  }
+
+  public markRangesReviewed(file: string, startLine: number, endLine: number, now: number): boolean {
+    if (this.isPaused || !file) return false;
+    const stats = this.files.get(file);
+    if (!stats || !stats.needsReview) return false;
+
+    if (!stats.unreviewedRanges || stats.unreviewedRanges.length === 0) {
+      stats.needsReview = false;
+      this.dirty = true;
+      return true;
+    }
+
+    const remaining = subtractLineRange(stats.unreviewedRanges, startLine, endLine);
+    if (remaining.length !== stats.unreviewedRanges.length ||
+        JSON.stringify(remaining) !== JSON.stringify(stats.unreviewedRanges)) {
+      stats.unreviewedRanges = remaining;
+      if (remaining.length === 0) {
+        stats.needsReview = false;
+      }
+      stats.lastTouch = Math.max(stats.lastTouch, now);
+      this.dirty = true;
+      return true;
+    }
+    return false;
+  }
+
+  public getFilesNeedingReview(): Array<{ relativePath: string; stats: FileStats }> {
+    const result: Array<{ relativePath: string; stats: FileStats }> = [];
+    for (const [relativePath, stats] of this.files.entries()) {
+      if (stats.needsReview) {
+        result.push({ relativePath, stats });
+      }
+    }
+    return result;
   }
 
   public recordSave(file: string, now: number): void {

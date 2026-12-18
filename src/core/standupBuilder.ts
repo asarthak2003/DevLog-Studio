@@ -37,6 +37,10 @@ export interface ProjectSummary {
   testRuns: number;
   testFailures: number;
   debugSessions: number;
+  manualLines: number;
+  aiAssistedLines: number;
+  aiFilesTotal: number;
+  aiFilesReviewed: number;
 }
 
 const DEFAULT_MAX_FILES = 8;
@@ -182,6 +186,10 @@ export function summarizeProject(
   let totalActiveMs = 0;
   let totalLinesAdded = 0;
   let totalLinesRemoved = 0;
+  let manualLines = 0;
+  let aiAssistedLines = 0;
+  let aiFilesTotal = 0;
+  let aiFilesReviewed = 0;
 
   for (const [relPath, stats] of mergedFiles.entries()) {
     if (stats.editCount === 0 && stats.activeMs < minTouchMs) {
@@ -190,6 +198,13 @@ export function summarizeProject(
     totalActiveMs += stats.activeMs;
     totalLinesAdded += stats.linesAdded;
     totalLinesRemoved += stats.linesRemoved;
+    manualLines += stats.manualLines || 0;
+    const fileAi = (stats.assistedLines || 0) + (stats.agentLines || 0);
+    aiAssistedLines += fileAi;
+    if (fileAi > 0) {
+      aiFilesTotal += 1;
+      if (!stats.needsReview) aiFilesReviewed += 1;
+    }
     meaningfulFiles.push({
       relPath: relPath.replace(/\\/g, '/'),
       stats,
@@ -261,6 +276,10 @@ export function summarizeProject(
     testRuns,
     testFailures,
     debugSessions,
+    manualLines,
+    aiAssistedLines,
+    aiFilesTotal,
+    aiFilesReviewed,
   };
 }
 
@@ -291,6 +310,11 @@ function renderMarkdown(summaries: ProjectSummary[], dateLabel: string): string 
     const activitySummary = formatActivityLine(s);
     if (activitySummary) {
       lines.push(`- Activity: ${activitySummary}`);
+    }
+    if (s.aiAssistedLines > 0) {
+      lines.push(
+        `- Code split: +${s.manualLines} manual, +${s.aiAssistedLines} AI/assisted (reviewed ${s.aiFilesReviewed}/${s.aiFilesTotal} files)`
+      );
     }
   }
   return lines.join('\n');
@@ -324,6 +348,11 @@ function renderPlain(summaries: ProjectSummary[], dateLabel: string): string {
     if (activitySummary) {
       lines.push(`- Activity: ${activitySummary}`);
     }
+    if (s.aiAssistedLines > 0) {
+      lines.push(
+        `- Code split: +${s.manualLines} manual, +${s.aiAssistedLines} AI/assisted (reviewed ${s.aiFilesReviewed}/${s.aiFilesTotal} files)`
+      );
+    }
   }
   return lines.join('\n');
 }
@@ -355,6 +384,11 @@ function renderSlack(summaries: ProjectSummary[], dateLabel: string): string {
     const activitySummary = formatActivityLine(s);
     if (activitySummary) {
       lines.push(`• Activity: ${activitySummary}`);
+    }
+    if (s.aiAssistedLines > 0) {
+      lines.push(
+        `• Code split: +${s.manualLines} manual, +${s.aiAssistedLines} AI/assisted (reviewed ${s.aiFilesReviewed}/${s.aiFilesTotal} files)`
+      );
     }
   }
   return lines.join('\n');

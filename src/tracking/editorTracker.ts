@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
+import { classifyEditOrigin } from '../core/editOrigin';
 import { HeartbeatTracker } from '../core/heartbeat';
 import { IgnoreFilter } from '../core/ignore';
 import { DayLog } from '../core/types';
@@ -15,6 +16,8 @@ export class EditorTracker implements vscode.Disposable {
   private symbolTracker?: SymbolTracker;
   private gitTracker?: GitTracker;
   private onFilesChanged?: () => void;
+  private readonly savingUris = new Map<string, number>();
+  private isWindowFocused = vscode.window.state.focused;
 
   constructor(
     model: ActivityModel,
@@ -117,7 +120,17 @@ export class EditorTracker implements vscode.Disposable {
 
         if (e.visibleRanges.length > 0) {
           const primary = e.visibleRanges[0];
-          this.model.recordVisibleRange(file, primary.start.line, primary.end.line, Date.now());
+          const now = Date.now();
+          this.model.recordVisibleRange(file, primary.start.line, primary.end.line, now);
+          const aiConfig = vscode.workspace.getConfiguration('devlogstudio');
+          if (
+            aiConfig.get<boolean>('aiTracking.enabled', true) &&
+            aiConfig.get<boolean>('aiTracking.autoMarkReviewedOnScroll', true)
+          ) {
+            if (this.model.markRangesReviewed(file, primary.start.line, primary.end.line, now)) {
+              this.onFilesChanged?.();
+            }
+          }
         }
       })
     );
@@ -125,6 +138,7 @@ export class EditorTracker implements vscode.Disposable {
     // 4. Window focus / blur
     this.disposables.push(
       vscode.window.onDidChangeWindowState((state) => {
+        this.isWindowFocused = state.focused;
         const now = Date.now();
         if (state.focused) {
           const activeDoc = vscode.window.activeTextEditor?.document;
@@ -145,8 +159,11 @@ export class EditorTracker implements vscode.Disposable {
       })
     );
 
-    // 5. Document text edits (Keystrokes & modifications)
+    // 5. Track format-on-save window & document text edits
     this.disposables.push(
+      vscode.workspace.onWillSaveTextDocument((e) => {
+        this.savingUris.set(e.document.uri.toString(), Date.now());
+      }),
       vscode.workspace.onDidChangeTextDocument((e) => {
         if (this.model.isTrackingPaused()) return;
         if (e.contentChanges.length === 0) return; // Ignore dirty-flag notifications
@@ -167,7 +184,41 @@ export class EditorTracker implements vscode.Disposable {
           linesRemoved += oldLines;
         }
 
-        this.model.recordEdit(file, linesAdded, linesRemoved, now);
+        const aiEnabled = vscode.workspace
+          .getConfiguration('devlogstudio')
+          .get<boolean>('aiTracking.enabled', true);
+
+        let origin: 'manual' | 'assisted' | 'agent' = 'manual';
+        let affectedRanges: Array<{ startLine: number; endLine: number }> = [];
+
+        if (aiEnabled) {
+          const uriKey = e.document.uri.toString();
+          const savedAt = this.savingUris.get(uriKey) ?? 0;
+          const isSaving = now - savedAt < 500;
+          const isActiveDocument = vscode.window.activeTextEditor?.document.uri.toString() === uriKey;
+          const msSinceGitMove = this.gitTracker
+            ? now - this.gitTracker.getLastGitMoveAt()
+            : Number.MAX_SAFE_INTEGER;
+
+          const classified = classifyEditOrigin({
+            isFocusedWindow: this.isWindowFocused,
+            isActiveDocument,
+            changeReason: e.reason,
+            isSaving,
+            msSinceGitMove,
+            contentChanges: e.contentChanges,
+          });
+          if (
+            classified.origin === 'agent' ||
+            classified.origin === 'assisted' ||
+            classified.origin === 'manual'
+          ) {
+            origin = classified.origin;
+            affectedRanges = classified.affectedRanges;
+          }
+        }
+
+        this.model.recordEdit(file, linesAdded, linesRemoved, now, origin, affectedRanges);
         this.symbolTracker?.onEdit(e.document, e.contentChanges, file);
       })
     );

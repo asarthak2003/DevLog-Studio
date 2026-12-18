@@ -11,6 +11,28 @@ Record of changes, enhancements, and milestones across versions of DevLog Studio
 
 ---
 
+## [0.7.0] - 2026-12-18
+
+### Added
+- **Storage Compression, Custom Path & Memory Optimization (Phase 12):**
+  - **Custom Storage Folder (`devlogstudio.storagePath`, `devlogstudio.changeStorageFolder`):** Lets users move DevLog data out of VS Code's `globalStorage` Cache folder onto any SSD/drive with safe data migration and automatic fallback.
+  - **Minified JSON & `.json.gz` Compression (`src/storage/compact.ts`, `src/storage/store.ts`, `src/storage/retention.ts`):** Minifies active daily writes, automatically compacts and gzips closed past days (`devlogstudio.storage.compressAfterDays`, default `1`) and monthly summaries into `.json.gz`, and transparently reads both `.json` and `.json.gz`.
+  - **Noise Pruning & Bounded Caches (`src/storage/compact.ts`, `src/tracking/symbolTracker.ts`):** Prunes transient zero-edit files, strips stale cursor/range metadata after 7 days, and caps `SymbolTracker` to a 10-document LRU cache.
+  - **Unit Tests:** Added `test/unit/compact.test.ts` covering noise pruning, 7-day metadata stripping, and gzip round-trip compression.
+
+---
+
+## [0.6.0] - 2026-12-17
+
+### Added
+- **Offline AI / Assisted Code Tracking & Review Queue (Phase 11):**
+  - **Pure Edit-Origin Classifier (`src/core/editOrigin.ts`):** Classifies edits locally into `manual` typing, `assisted` bursts (inline AI / bulk paste), and background `agent` edits with multi-cursor protection and false-positive suppression for Undo/Redo, format-on-save (`onWillSaveTextDocument`), and Git checkouts.
+  - **Needs Review Queue (`src/core/activityModel.ts`, `src/tracking/editorTracker.ts`):** Tracks `manualLines`, `assistedLines`, `agentLines`, `reviewMs`, and `unreviewedRanges` per file; auto-clears `needsReview` when you scroll through (`onDidChangeTextEditorVisibleRanges`) or manually edit those lines.
+  - **Timeline, Status Bar & Standup (`src/ui/timelineProvider.ts`, `src/ui/statusBar.ts`, `src/core/standupBuilder.ts`):** Displays `+X manual, +Y AI` splits and `Needs Review` badges in Timeline (click jumps to the first unreviewed line), pending review counts in the Status Bar tooltip, and `- Code split:` summaries in Standups.
+  - **Settings & Tests:** Added `devlogstudio.aiTracking.enabled` and `devlogstudio.aiTracking.autoMarkReviewedOnScroll`, plus unit tests in `test/unit/editOrigin.test.ts`.
+
+---
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

@@ -57,12 +57,23 @@ export function mergeDayLogs(logs: DayLog[]): DayLog {
           lastCursor: stats.lastCursor ? { ...stats.lastCursor } : undefined,
           lastVisibleRange: stats.lastVisibleRange ? { ...stats.lastVisibleRange } : undefined,
           symbols: stats.symbols ? JSON.parse(JSON.stringify(stats.symbols)) : undefined,
+          manualLines: stats.manualLines,
+          assistedLines: stats.assistedLines,
+          agentLines: stats.agentLines,
+          needsReview: stats.needsReview,
+          unreviewedRanges: stats.unreviewedRanges ? stats.unreviewedRanges.map((r) => ({ ...r })) : undefined,
+          reviewMs: stats.reviewMs,
         };
       } else {
         existing.activeMs += stats.activeMs || 0;
         existing.editCount += stats.editCount || 0;
         existing.linesAdded += stats.linesAdded || 0;
         existing.linesRemoved += stats.linesRemoved || 0;
+        if (stats.manualLines) existing.manualLines = (existing.manualLines || 0) + stats.manualLines;
+        if (stats.assistedLines) existing.assistedLines = (existing.assistedLines || 0) + stats.assistedLines;
+        if (stats.agentLines) existing.agentLines = (existing.agentLines || 0) + stats.agentLines;
+        if (stats.reviewMs) existing.reviewMs = (existing.reviewMs || 0) + stats.reviewMs;
+        if (stats.needsReview) existing.needsReview = true;
         if (stats.firstTouch > 0) {
           existing.firstTouch = existing.firstTouch > 0 ? Math.min(existing.firstTouch, stats.firstTouch) : stats.firstTouch;
         }

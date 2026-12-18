@@ -28,6 +28,7 @@ export class GitTracker implements vscode.Disposable {
   private readonly repoDisposables = new Map<string, vscode.Disposable>();
   private readonly debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly disposables: vscode.Disposable[] = [];
+  private lastGitMoveAt = 0;
 
   constructor(
     private readonly model: ActivityModel,
@@ -88,6 +89,10 @@ export class GitTracker implements vscode.Disposable {
 
   public isAvailable(): boolean {
     return this.gitAvailable;
+  }
+
+  public getLastGitMoveAt(): number {
+    return this.lastGitMoveAt;
   }
 
   public getCurrentBranch(): string {
@@ -258,6 +263,9 @@ export class GitTracker implements vscode.Disposable {
 
     const diff = diffRepoState(prev, next, commitDetails);
     this.repoSnapshots.set(key, next);
+    if (diff.branchSwitch || (prev && next.commit !== prev.commit)) {
+      this.lastGitMoveAt = Date.now();
+    }
 
     const repoName = path.basename(repo.rootUri.fsPath);
     if (diff.branchSwitch) {

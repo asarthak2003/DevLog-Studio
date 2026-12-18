@@ -261,11 +261,17 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         item.id = `day:${element.workspaceId}:${element.date}/session:${element.sessionId}/file:${element.relativePath}`;
 
         const parts = [formatDuration(element.stats.activeMs)];
-        if (element.stats.linesAdded > 0 || element.stats.linesRemoved > 0) {
+        const aiLines = (element.stats.assistedLines || 0) + (element.stats.agentLines || 0);
+        if (aiLines > 0) {
+          parts.push(`+${element.stats.manualLines || 0} manual, +${aiLines} AI`);
+        } else if (element.stats.linesAdded > 0 || element.stats.linesRemoved > 0) {
           parts.push(`+${element.stats.linesAdded} −${element.stats.linesRemoved}`);
         }
         if (hasSymbols) {
           parts.push(`${symbolCount} sym`);
+        }
+        if (element.stats.needsReview) {
+          parts.push('Needs Review');
         }
         if (element.deleted) {
           parts.unshift('(deleted)');
@@ -288,6 +294,14 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         tooltip.appendMarkdown(`- Active time: \`${formatDuration(element.stats.activeMs)}\`\n`);
         tooltip.appendMarkdown(`- Edits: \`${element.stats.editCount}\`\n`);
         tooltip.appendMarkdown(`- Lines: \`+${element.stats.linesAdded}\` / \`−${element.stats.linesRemoved}\``);
+        if (aiLines > 0) {
+          tooltip.appendMarkdown(
+            `\n- Origin split: \`+${element.stats.manualLines || 0}\` manual · \`+${element.stats.assistedLines || 0}\` assisted · \`+${element.stats.agentLines || 0}\` agent`
+          );
+        }
+        if (element.stats.needsReview) {
+          tooltip.appendMarkdown(`\n- **Status:** Needs Review *(scroll or edit to mark reviewed)*`);
+        }
         if (element.deleted) {
           tooltip.appendMarkdown(`\n\n*(File no longer exists on disk)*`);
         }
@@ -298,6 +312,17 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
             command: 'devlogstudio.openDeletedFileNotice',
             title: 'File Deleted',
             arguments: [element.relativePath],
+          };
+        } else if (
+          element.stats.needsReview &&
+          element.stats.unreviewedRanges &&
+          element.stats.unreviewedRanges.length > 0
+        ) {
+          const firstLine = element.stats.unreviewedRanges[0].startLine;
+          item.command = {
+            command: 'vscode.open',
+            title: 'Review AI Changes',
+            arguments: [fileUri, { selection: new vscode.Range(firstLine, 0, firstLine, 0) }],
           };
         } else {
           item.command = {

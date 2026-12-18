@@ -46,6 +46,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const ignorePatterns = config.get<string[]>('ignore', []);
   const minTouchSeconds = config.get<number>('minTouchSeconds', 5);
   const retentionDays = config.get<number>('retentionDays', 90);
+  const customStoragePath = config.get<string>('storagePath', '');
+  const compressAfterDays = config.get<number>('storage.compressAfterDays', 1);
   const showAllProjects = config.get<boolean>('showAllProjects', false);
   const showAllUncommitted = config.get<boolean>('uncommitted.showAll', false);
   const timelineGroupBy = config.get<'branch' | 'session'>('timeline.groupBy', 'branch');
@@ -71,7 +73,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   // 4. Initialize local storage engine
-  store = new Store(context.globalStorageUri, vscode.env.sessionId);
+  store = new Store(context.globalStorageUri, vscode.env.sessionId, customStoragePath);
   context.subscriptions.push(store);
   await store.init(workspaceInfo);
 
@@ -355,9 +357,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     })
   );
 
-  // 10. Low-priority retention & optional startup resume prompt
+  // 10. Low-priority compression, retention & optional startup resume prompt
   setTimeout(() => {
     if (store) {
+      store
+        .compressClosedDays(workspaceId, compressAfterDays, minTouchSeconds)
+        .then((count) => {
+          if (count > 0) logger.info(`Compressed ${count} closed daily log(s) to .json.gz`);
+        })
+        .catch((err) => logger.warn('Compression task error', err));
       runRetentionJob(store, workspaceId, retentionDays).catch((err) =>
         logger.warn('Retention task error', err)
       );

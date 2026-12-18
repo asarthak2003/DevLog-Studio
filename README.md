@@ -112,6 +112,10 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | `devlogstudio.terminal.redactPatterns` | `array` | `[]` | Custom regex patterns masked with `***` in recorded terminal commands. |
 | `devlogstudio.terminal.excludeCommands` | `array` | `[...defaults]` | Command prefixes never recorded (`ssh`, `gpg`, `pass`, `aws configure`). |
 | `devlogstudio.ignoreWorkspaces` | `array` | `[]` | Workspace paths or IDs excluded from tracking. |
+| `devlogstudio.aiTracking.enabled` | `boolean` | `true` | Classify edits locally into manual typing vs. AI/assisted bursts and agent edits. |
+| `devlogstudio.aiTracking.autoMarkReviewedOnScroll` | `boolean` | `true` | Automatically clear the Needs Review flag when scrolling through AI-edited lines. |
+| `devlogstudio.storagePath` | `string` | `""` | Optional custom directory path for DevLog data instead of VS Code `globalStorage`. |
+| `devlogstudio.storage.compressAfterDays` | `number` | `1` | Compress closed daily logs older than N days into `.json.gz`. |
 
 *Default ignore patterns:*
 `**/node_modules/**`, `**/.git/**`, `**/dist/**`, `**/out/**`, `**/build/**`, `**/*.lock`, `**/package-lock.json`, `**/*.min.*`.
@@ -131,6 +135,8 @@ Customize DevLog Studio under **Settings** (`Ctrl+,` or `Cmd+,`) by searching fo
 | **7** | **Git Integration:** Branch-partitioned sessions, commit events, and uncommitted changes list | **Available** |
 | **8** | **Resume Context & Notes:** Reopen yesterday's files at saved cursor lines with private gutter notes | **Available** |
 | **9** | **Terminal & Tasks:** Opt-in terminal command tracking with automatic secret redaction | **Available** |
+| **11** | **AI / Assisted Code Tracking:** Offline manual vs. AI/agent split and Needs Review queue | **Available** |
+| **12** | **Storage Optimization:** `.json.gz` compression, custom storage folder, and bounded caches | **Available** |
 | **10** | **Testing, Polish & Publishing:** Integration tests, walkthrough, PNG icon, and v1.0 release | *Next* |
 
 ---

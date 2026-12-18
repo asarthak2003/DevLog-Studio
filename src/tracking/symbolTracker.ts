@@ -5,6 +5,7 @@ import { logger } from '../util/logger';
 
 const MAX_FILE_LINES = 20_000;
 const NO_PROVIDER_TTL_MS = 5 * 60_000;
+const MAX_CACHED_DOCS = 10;
 
 interface CachedSymbols {
   version: number;
@@ -114,6 +115,9 @@ export class SymbolTracker implements vscode.Disposable {
     let symbols: AnySymbolLike[] | undefined;
     const cached = this.cacheByUri.get(uriKey);
     if (cached && cached.version === document.version) {
+      // Refresh LRU position
+      this.cacheByUri.delete(uriKey);
+      this.cacheByUri.set(uriKey, cached);
       symbols = cached.symbols;
     } else {
       try {
@@ -127,7 +131,14 @@ export class SymbolTracker implements vscode.Disposable {
           return;
         }
         symbols = result;
+        this.cacheByUri.delete(uriKey);
         this.cacheByUri.set(uriKey, { version: document.version, symbols });
+        if (this.cacheByUri.size > MAX_CACHED_DOCS) {
+          const oldestKey = this.cacheByUri.keys().next().value;
+          if (oldestKey) {
+            this.cacheByUri.delete(oldestKey);
+          }
+        }
       } catch {
         // Language server not ready or crashed; fail silently
         return;
