@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UserNote } from './types';
 
 export interface ReanchorResult {
@@ -7,6 +8,38 @@ export interface ReanchorResult {
 }
 
 const NEARBY_SEARCH_RADIUS = 50;
+
+/**
+ * One-way fingerprint of an anchored line (trimmed). Lets notes re-align after edits
+ * without ever storing source code: only this 16-hex-char digest is written to disk.
+ */
+export function hashAnchorLine(text: string): string {
+  return createHash('sha256').update(text.trim(), 'utf8').digest('hex').slice(0, 16);
+}
+
+/**
+ * Converts a legacy note that stored raw line text into the hashed form, in place.
+ * Returns true if the note was changed.
+ */
+export function upgradeNoteAnchor(note: Pick<UserNote, 'anchorText' | 'anchorHash'>): boolean {
+  const legacy = (note.anchorText || '').trim();
+  if (!legacy) return false;
+  if (!note.anchorHash) {
+    note.anchorHash = hashAnchorLine(legacy);
+  }
+  note.anchorText = '';
+  return true;
+}
+
+/** True if a raw stored day log has any note that still holds raw code text in `anchorText`. */
+export function hasLegacyAnchorText(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const notes = (raw as { notes?: unknown }).notes;
+  if (!Array.isArray(notes)) return false;
+  return notes.some(
+    (n) => n && typeof n === 'object' && typeof n.anchorText === 'string' && n.anchorText.trim() !== ''
+  );
+}
 
 /**
  * Shifts note line numbers in-place for a given file when text edits insert or delete lines above them.
@@ -31,13 +64,13 @@ export function shiftNoteLines(
 
 /**
  * Pure re-anchoring algorithm:
- * 1. If anchorText is empty, clamps line to document bounds and marks not stale.
- * 2. If document line at note.line matches anchorText, keeps it.
+ * 1. If the note has no anchor (hash or legacy text), clamps line to document bounds and marks not stale.
+ * 2. If the document line at note.line matches the anchor, keeps it.
  * 3. Searches ±50 lines outward from note.line, then scans the entire file.
  * 4. If not found, marks stale: true and clamps line to bounds.
  */
 export function reanchorNote(
-  note: Pick<UserNote, 'line' | 'anchorText'>,
+  note: Pick<UserNote, 'line' | 'anchorText' | 'anchorHash'>,
   getLineText: (line: number) => string | undefined,
   lineCount: number
 ): ReanchorResult {
@@ -46,25 +79,33 @@ export function reanchorNote(
   }
 
   const clampedLine = Math.max(0, Math.min(note.line, lineCount - 1));
-  const anchor = (note.anchorText || '').trim();
+  const hash = note.anchorHash || '';
+  const legacyText = (note.anchorText || '').trim();
 
-  if (!anchor) {
+  if (!hash && !legacyText) {
     return { line: clampedLine, stale: false, moved: clampedLine !== note.line };
   }
 
-  const currentText = getLineText(clampedLine)?.trim();
-  if (currentText === anchor) {
+  const matches = (line: number): boolean => {
+    const text = getLineText(line);
+    if (text === undefined) return false;
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    return hash ? hashAnchorLine(trimmed) === hash : trimmed === legacyText;
+  };
+
+  if (matches(clampedLine)) {
     return { line: clampedLine, stale: false, moved: clampedLine !== note.line };
   }
 
   // Search nearby (±50 lines) outward from clampedLine
   for (let offset = 1; offset <= NEARBY_SEARCH_RADIUS; offset++) {
     const up = clampedLine - offset;
-    if (up >= 0 && getLineText(up)?.trim() === anchor) {
+    if (up >= 0 && matches(up)) {
       return { line: up, stale: false, moved: true };
     }
     const down = clampedLine + offset;
-    if (down < lineCount && getLineText(down)?.trim() === anchor) {
+    if (down < lineCount && matches(down)) {
       return { line: down, stale: false, moved: true };
     }
   }
@@ -72,7 +113,7 @@ export function reanchorNote(
   // Fallback: scan entire file
   for (let i = 0; i < lineCount; i++) {
     if (Math.abs(i - clampedLine) <= NEARBY_SEARCH_RADIUS) continue;
-    if (getLineText(i)?.trim() === anchor) {
+    if (matches(i)) {
       return { line: i, stale: false, moved: true };
     }
   }

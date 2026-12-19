@@ -18,6 +18,12 @@ export interface FileStats {
   lastCursor?: { line: number; character: number };
   lastVisibleRange?: { startLine: number; endLine: number };
   symbols?: Record<string, SymbolStats>;
+  manualLines?: number;
+  assistedLines?: number;
+  agentLines?: number;
+  needsReview?: boolean;
+  unreviewedRanges?: Array<{ startLine: number; endLine: number }>;
+  reviewMs?: number;
 }
 
 export interface SymbolStats {
@@ -58,7 +64,10 @@ export interface UserNote {
   createdAt: number;
   file: string;
   line: number;
+  /** Legacy (pre-1.0) raw line snippet. Always '' for new notes; converted to anchorHash on load. */
   anchorText: string;
+  /** One-way SHA-256 fingerprint (16 hex chars) of the anchored line; never the code itself. */
+  anchorHash?: string;
   text: string;
   kind: 'note' | 'next';
   done: boolean;
@@ -94,4 +103,6 @@ export interface MonthlySummary {
   linesRemoved: number;
   files: Record<string, { activeMs: number; editCount: number }>;
   commits?: string[];
+  /** Dates (YYYY-MM-DD) already rolled into this summary, so a retry never counts a day twice. */
+  days?: string[];
 }

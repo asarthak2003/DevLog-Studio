@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" width="400" height="260"><rect x="4" y="4" width="392" height="252" rx="24" fill="#FFF4CC"/>
+<rect x="54" y="30" width="300" height="206" rx="14" fill="#1F2A44"/>
+<rect x="46" y="22" width="300" height="206" rx="14" fill="#FFFDF7" stroke="#1F2A44" stroke-width="4"/>
+<rect x="46" y="22" width="300" height="34" rx="14" fill="#FFD449" stroke="#1F2A44" stroke-width="4"/>
+<text x="64" y="45" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1F2A44">TIMELINE</text>
+<g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" fill="#1F2A44">
+<path d="M66 76 l6 6 l6 -6" fill="none" stroke="#1F2A44" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="86" y="86" font-weight="700">Today</text><text x="326" y="86" text-anchor="end" opacity=".7">3h 10m</text>
+<circle cx="96" cy="107" r="6" fill="none" stroke="#1F2A44" stroke-width="3"/><line x1="96" y1="113" x2="96" y2="122" stroke="#1F2A44" stroke-width="3"/>
+<text x="110" y="112">feat/search</text>
+<rect x="124" y="128" width="14" height="14" rx="3" fill="#4D7CFE"/><text x="146" y="140">09:12 – 11:40</text>
+<rect x="150" y="154" width="12" height="15" rx="2" fill="none" stroke="#1F2A44" stroke-width="2.5"/><text x="170" y="166">history.ts</text>
+<rect x="258" y="156" width="56" height="10" rx="5" fill="#2EC4B6"/>
+<rect x="150" y="180" width="12" height="15" rx="2" fill="none" stroke="#1F2A44" stroke-width="2.5"/><text x="170" y="192">store.ts</text>
+<rect x="258" y="182" width="30" height="10" rx="5" fill="#FF6B5B"/>
+<circle cx="96" cy="210" r="5" fill="#FF6B5B"/><text x="110" y="215" font-weight="700">Add history search</text>
+</g>
+</svg>

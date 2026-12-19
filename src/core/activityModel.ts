@@ -1,5 +1,16 @@
 import { getLocalDateString } from '../util/time';
+import { LineRange, mergeLineRanges, subtractLineRange } from './editOrigin';
 import { DayLog, FileStats, Session, TimelineEvent, UserNote } from './types';
+
+/** Per-day caps for noisy event types. Types not listed (commit, push, branchSwitch) are never capped. */
+export const EVENT_CAPS: Partial<Record<TimelineEvent['type'], number>> = {
+  terminal: 300,
+  task: 100,
+  debug: 100,
+};
+
+/** Maximum distinct symbols remembered per file; least-edited ones are evicted first. */
+export const MAX_SYMBOLS_PER_FILE = 200;
 
 export class ActivityModel {
   private files: Map<string, FileStats> = new Map();
@@ -12,6 +23,7 @@ export class ActivityModel {
   private lastBranchByRepo: Map<string, string> = new Map();
   private isPaused = false;
   private dirty = false;
+  private droppedEvents = 0;
   private workspaceId: string;
   private dateString: string;
 
@@ -112,8 +124,48 @@ export class ActivityModel {
 
   public recordEvent(event: TimelineEvent): void {
     if (this.isPaused) return;
+
+    // Collapse consecutive identical terminal commands within 60 seconds
+    if (event.type === 'terminal' && this.events.length > 0) {
+      const last = this.events[this.events.length - 1];
+      if (
+        last.type === 'terminal' &&
+        last.command === event.command &&
+        Math.abs(event.time - last.time) <= 60_000
+      ) {
+        const prevCount = typeof last.count === 'number' ? last.count : 1;
+        last.count = prevCount + 1;
+        last.time = event.time;
+        last.exitCode = event.exitCode;
+        if (typeof event.exitCode === 'number' && event.exitCode !== 0) {
+          last.lastFailed = true;
+        }
+        this.dirty = true;
+        return;
+      }
+    }
+
+    // Cap noisy event types per day (watcher loops, task spam) without ever dropping
+    // commits, pushes or branch switches, which standups depend on.
+    const cap = EVENT_CAPS[event.type];
+    if (cap !== undefined) {
+      let count = 0;
+      for (const e of this.events) {
+        if (e.type === event.type) count++;
+      }
+      if (count >= cap) {
+        this.droppedEvents++;
+        return;
+      }
+    }
+
     this.events.push(event);
     this.dirty = true;
+  }
+
+  /** Number of noisy events dropped today because their per-type cap was reached. */
+  public getDroppedEventCount(): number {
+    return this.droppedEvents;
   }
 
   public getEvents(): TimelineEvent[] {
@@ -166,6 +218,9 @@ export class ActivityModel {
     if (this.isPaused || ms <= 0 || !file) return;
     const stats = this.getOrCreateFileStats(file, now);
     stats.activeMs += ms;
+    if (stats.needsReview) {
+      stats.reviewMs = (stats.reviewMs || 0) + ms;
+    }
     stats.lastTouch = now;
     this.addFileToCurrentSession(file);
 
@@ -176,7 +231,14 @@ export class ActivityModel {
     this.dirty = true;
   }
 
-  public recordEdit(file: string, added: number, removed: number, now: number): void {
+  public recordEdit(
+    file: string,
+    added: number,
+    removed: number,
+    now: number,
+    origin: 'manual' | 'assisted' | 'agent' = 'manual',
+    affectedRanges: LineRange[] = []
+  ): void {
     if (this.isPaused || !file) return;
     const stats = this.getOrCreateFileStats(file, now);
     stats.editCount += 1;
@@ -185,10 +247,68 @@ export class ActivityModel {
     stats.lastTouch = now;
     this.addFileToCurrentSession(file);
 
+    const effectiveAdded = added > 0 ? added : 1;
+    if (origin === 'agent') {
+      stats.agentLines = (stats.agentLines || 0) + effectiveAdded;
+      stats.needsReview = true;
+      stats.unreviewedRanges = mergeLineRanges(stats.unreviewedRanges, affectedRanges);
+    } else if (origin === 'assisted') {
+      stats.assistedLines = (stats.assistedLines || 0) + effectiveAdded;
+      stats.needsReview = true;
+      stats.unreviewedRanges = mergeLineRanges(stats.unreviewedRanges, affectedRanges);
+    } else {
+      stats.manualLines = (stats.manualLines || 0) + added;
+      if (stats.needsReview && stats.unreviewedRanges && affectedRanges.length > 0) {
+        let remaining = stats.unreviewedRanges;
+        for (const r of affectedRanges) {
+          remaining = subtractLineRange(remaining, r.startLine, r.endLine);
+        }
+        stats.unreviewedRanges = remaining;
+        if (remaining.length === 0) {
+          stats.needsReview = false;
+        }
+      }
+    }
+
     if (this.currentSession) {
       this.currentSession.end = now;
     }
     this.dirty = true;
+  }
+
+  public markRangesReviewed(file: string, startLine: number, endLine: number, now: number): boolean {
+    if (this.isPaused || !file) return false;
+    const stats = this.files.get(file);
+    if (!stats || !stats.needsReview) return false;
+
+    if (!stats.unreviewedRanges || stats.unreviewedRanges.length === 0) {
+      stats.needsReview = false;
+      this.dirty = true;
+      return true;
+    }
+
+    const remaining = subtractLineRange(stats.unreviewedRanges, startLine, endLine);
+    if (remaining.length !== stats.unreviewedRanges.length ||
+        JSON.stringify(remaining) !== JSON.stringify(stats.unreviewedRanges)) {
+      stats.unreviewedRanges = remaining;
+      if (remaining.length === 0) {
+        stats.needsReview = false;
+      }
+      stats.lastTouch = Math.max(stats.lastTouch, now);
+      this.dirty = true;
+      return true;
+    }
+    return false;
+  }
+
+  public getFilesNeedingReview(): Array<{ relativePath: string; stats: FileStats }> {
+    const result: Array<{ relativePath: string; stats: FileStats }> = [];
+    for (const [relativePath, stats] of this.files.entries()) {
+      if (stats.needsReview) {
+        result.push({ relativePath, stats });
+      }
+    }
+    return result;
   }
 
   public recordSave(file: string, now: number): void {
@@ -217,6 +337,19 @@ export class ActivityModel {
     }
     const existing = stats.symbols[symbolPath];
     if (!existing) {
+      const keys = Object.keys(stats.symbols);
+      if (keys.length >= MAX_SYMBOLS_PER_FILE) {
+        // Evict the least-edited (then oldest) symbol so per-file memory stays bounded.
+        let victim = keys[0];
+        for (const k of keys) {
+          const a = stats.symbols[k];
+          const v = stats.symbols[victim];
+          if (a.edits < v.edits || (a.edits === v.edits && a.lastTouch < v.lastTouch)) {
+            victim = k;
+          }
+        }
+        delete stats.symbols[victim];
+      }
       stats.symbols[symbolPath] = {
         kind,
         edits: count,
@@ -256,7 +389,7 @@ export class ActivityModel {
     }
     for (const session of this.sessions) {
       if (session.files && session.files.includes(oldPath)) {
-        session.files = session.files.map((f) => (f === oldPath ? newPath : f));
+        session.files = Array.from(new Set(session.files.map((f) => (f === oldPath ? newPath : f))));
         this.dirty = true;
       }
     }
@@ -357,6 +490,7 @@ export class ActivityModel {
     this.events = [];
     this.notes = [];
     this.currentSession = null;
+    this.droppedEvents = 0;
     this.dirty = false;
   }
 
@@ -379,6 +513,7 @@ export class ActivityModel {
       this.files.clear();
       this.sessions = [];
       this.events = [];
+      this.droppedEvents = 0;
       // Carry forward unfinished notes into the new day so next steps stay visible
       this.notes = this.notes.filter((n) => !n.done).map((n) => ({ ...n }));
       this.currentSession = null;

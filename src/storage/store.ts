@@ -1,12 +1,19 @@
 import * as vscode from 'vscode';
+import { hasLegacyAnchorText } from '../core/noteAnchor';
+import { mergedDayFileName } from '../core/workspaceMerge';
 import { DayLog, MonthlySummary, UserNote, WorkspaceIndex, WorkspaceInfo } from '../core/types';
 import { logger } from '../util/logger';
 import { getLocalDateString } from '../util/time';
-import { mergeDayLogs } from './merge';
+import { compactDayLog, gunzipJson, gzipJson } from './compact';
+import { combineMonthlySummaries, mergeDayLogs } from './merge';
 import { migrateDayLog } from './migrate';
+
+/** Marker written once the legacy note-anchor cleanup has finished for a storage folder. */
+export const ANCHOR_SCRUB_MARKER = 'anchor-scrub-v1.done';
 
 export class Store implements vscode.Disposable {
   private baseStorageUri: vscode.Uri;
+  private readonly fallbackStorageUri: vscode.Uri;
   private sessionId: string;
   private flushTimer: NodeJS.Timeout | null = null;
   private flushPromise: Promise<void> | null = null;
@@ -14,8 +21,10 @@ export class Store implements vscode.Disposable {
   private pendingLogProvider: (() => DayLog | null) | null = null;
   private activeWorkspaceId = 'default';
 
-  constructor(baseStorageUri: vscode.Uri, sessionId: string) {
-    this.baseStorageUri = baseStorageUri;
+  constructor(fallbackStorageUri: vscode.Uri, sessionId: string, customStoragePath?: string) {
+    this.fallbackStorageUri = fallbackStorageUri;
+    const trimmed = customStoragePath?.trim();
+    this.baseStorageUri = trimmed ? vscode.Uri.file(trimmed) : fallbackStorageUri;
     this.sessionId = sessionId;
     this.startWriteBehindTimer();
   }
@@ -55,6 +64,18 @@ export class Store implements vscode.Disposable {
         await this.updateWorkspaceIndex(workspaceInfo);
       }
     } catch (err) {
+      if (this.baseStorageUri.toString() !== this.fallbackStorageUri.toString()) {
+        logger.warn(
+          `Custom storagePath "${this.baseStorageUri.fsPath}" is invalid or unwritable; falling back to globalStorage.`,
+          err
+        );
+        this.baseStorageUri = this.fallbackStorageUri;
+        vscode.window.showWarningMessage(
+          'DevLog Studio: Custom storagePath could not be accessed; using default VS Code storage.'
+        );
+        await this.init(workspaceInfo);
+        return;
+      }
       logger.error('Failed to initialize DevLog Studio storage directories', err);
     }
   }
@@ -125,7 +146,7 @@ export class Store implements vscode.Disposable {
 
     const fileName = `${date}.${this.sessionId}.json`;
     const targetUri = vscode.Uri.joinPath(folderUri, fileName);
-    const bytes = Buffer.from(JSON.stringify(data, null, 2), 'utf-8');
+    const bytes = Buffer.from(JSON.stringify(data), 'utf-8');
 
     await this.atomicWrite(targetUri, bytes);
     this.isDirty = false;
@@ -133,6 +154,7 @@ export class Store implements vscode.Disposable {
 
   /**
    * Loads and merges all session logs for a given date and workspace.
+   * Transparently reads both .json and .json.gz files.
    */
   public async loadDay(workspaceId: string, date: string): Promise<DayLog | null> {
     const folderUri = vscode.Uri.joinPath(this.baseStorageUri, 'data', workspaceId);
@@ -148,7 +170,7 @@ export class Store implements vscode.Disposable {
       ([name, type]) =>
         type === vscode.FileType.File &&
         name.startsWith(`${date}.`) &&
-        name.endsWith('.json') &&
+        (name.endsWith('.json') || name.endsWith('.json.gz')) &&
         !name.includes('.tmp') &&
         !name.includes('.corrupt')
     );
@@ -163,7 +185,9 @@ export class Store implements vscode.Disposable {
       const fileUri = vscode.Uri.joinPath(folderUri, name);
       try {
         const bytes = await vscode.workspace.fs.readFile(fileUri);
-        const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+        const parsed = name.endsWith('.json.gz')
+          ? await gunzipJson(bytes)
+          : JSON.parse(Buffer.from(bytes).toString('utf-8'));
         const validated = migrateDayLog(parsed);
         loadedLogs.push(validated);
       } catch (err) {
@@ -224,7 +248,7 @@ export class Store implements vscode.Disposable {
 
     const dates = new Set<string>();
     for (const [name, type] of entries) {
-      if (type === vscode.FileType.File && name.endsWith('.json')) {
+      if (type === vscode.FileType.File && (name.endsWith('.json') || name.endsWith('.json.gz'))) {
         const match = name.match(/^(\d{4}-\d{2}-\d{2})\./);
         if (match) {
           dates.add(match[1]);
@@ -277,9 +301,12 @@ export class Store implements vscode.Disposable {
       const summaryDir = vscode.Uri.joinPath(this.baseStorageUri, 'summaries', workspaceId);
       const entries = await vscode.workspace.fs.readDirectory(summaryDir);
       for (const [name, type] of entries) {
-        if (type === vscode.FileType.File && name.endsWith('.json')) {
+        if (type === vscode.FileType.File && (name.endsWith('.json') || name.endsWith('.json.gz'))) {
           const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(summaryDir, name));
-          summaries.push(JSON.parse(Buffer.from(bytes).toString('utf-8')) as MonthlySummary);
+          const parsed = name.endsWith('.json.gz')
+            ? await gunzipJson<MonthlySummary>(bytes)
+            : (JSON.parse(Buffer.from(bytes).toString('utf-8')) as MonthlySummary);
+          summaries.push(parsed);
         }
       }
     } catch {
@@ -294,6 +321,255 @@ export class Store implements vscode.Disposable {
       summariesCount: summaries.length,
       summaries,
     };
+  }
+
+  /**
+   * Compacts and gzips closed daily .json logs older than compressAfterDays into .json.gz.
+   * Never touches today's active date so multi-window writes remain safe.
+   */
+  public async compressClosedDays(
+    workspaceId: string,
+    compressAfterDays = 1,
+    minTouchSeconds = 5
+  ): Promise<number> {
+    const folderUri = vscode.Uri.joinPath(this.baseStorageUri, 'data', workspaceId);
+    let entries: [string, vscode.FileType][] = [];
+    try {
+      entries = await vscode.workspace.fs.readDirectory(folderUri);
+    } catch {
+      return 0;
+    }
+
+    const todayStr = getLocalDateString();
+    const todayMs = Date.parse(`${todayStr}T00:00:00Z`);
+    const minDays = Math.max(1, compressAfterDays);
+    let compressedCount = 0;
+
+    for (const [name, type] of entries) {
+      if (
+        type !== vscode.FileType.File ||
+        !name.endsWith('.json') ||
+        name.includes('.tmp') ||
+        name.includes('.corrupt')
+      ) {
+        continue;
+      }
+
+      const match = name.match(/^(\d{4}-\d{2}-\d{2})\./);
+      if (!match) continue;
+      const dateStr = match[1];
+      if (dateStr >= todayStr) continue;
+
+      const fileMs = Date.parse(`${dateStr}T00:00:00Z`);
+      const ageDays = Math.floor((todayMs - fileMs) / (24 * 60 * 60 * 1000));
+      if (ageDays < minDays) continue;
+
+      const rawUri = vscode.Uri.joinPath(folderUri, name);
+      const gzUri = vscode.Uri.joinPath(folderUri, `${name}.gz`);
+      try {
+        const bytes = await vscode.workspace.fs.readFile(rawUri);
+        const parsed = migrateDayLog(JSON.parse(Buffer.from(bytes).toString('utf-8')));
+        const compacted = compactDayLog(parsed, minTouchSeconds, ageDays);
+        const gzBytes = await gzipJson(compacted);
+        await this.atomicWrite(gzUri, gzBytes);
+        await vscode.workspace.fs.delete(rawUri, { useTrash: false });
+        compressedCount += 1;
+      } catch (err) {
+        logger.warn(`Failed to compress ${name}`, err);
+      }
+    }
+
+    return compressedCount;
+  }
+
+  /**
+   * One-time privacy cleanup: rewrites past day files (.json and .json.gz, every workspace)
+   * whose notes still carry legacy raw `anchorText`, replacing it with a one-way hash.
+   * Today's files are skipped (they are rewritten by their own window on the next flush).
+   * Writes a marker file only when every file was handled, so failures are retried next startup.
+   */
+  public async scrubLegacyNoteAnchors(): Promise<number> {
+    const markerUri = vscode.Uri.joinPath(this.baseStorageUri, ANCHOR_SCRUB_MARKER);
+    try {
+      await vscode.workspace.fs.stat(markerUri);
+      return 0; // already done
+    } catch {
+      // marker missing: run the cleanup
+    }
+
+    const dataRoot = vscode.Uri.joinPath(this.baseStorageUri, 'data');
+    let workspaces: [string, vscode.FileType][] = [];
+    try {
+      workspaces = await vscode.workspace.fs.readDirectory(dataRoot);
+    } catch {
+      workspaces = []; // no data yet
+    }
+
+    const todayStr = getLocalDateString();
+    let rewritten = 0;
+    let failures = 0;
+
+    for (const [wsName, wsType] of workspaces) {
+      if (wsType !== vscode.FileType.Directory) continue;
+      const folderUri = vscode.Uri.joinPath(dataRoot, wsName);
+      let entries: [string, vscode.FileType][] = [];
+      try {
+        entries = await vscode.workspace.fs.readDirectory(folderUri);
+      } catch {
+        failures++;
+        continue;
+      }
+
+      for (const [name, type] of entries) {
+        const isGz = name.endsWith('.json.gz');
+        if (
+          type !== vscode.FileType.File ||
+          !(isGz || name.endsWith('.json')) ||
+          name.includes('.tmp') ||
+          name.includes('.corrupt')
+        ) {
+          continue;
+        }
+        const match = name.match(/^(\d{4}-\d{2}-\d{2})\./);
+        if (!match || match[1] >= todayStr) continue;
+
+        const fileUri = vscode.Uri.joinPath(folderUri, name);
+        try {
+          const bytes = await vscode.workspace.fs.readFile(fileUri);
+          const raw = isGz ? await gunzipJson(bytes) : JSON.parse(Buffer.from(bytes).toString('utf-8'));
+          if (!hasLegacyAnchorText(raw)) continue;
+
+          const cleaned = migrateDayLog(raw); // replaces anchorText with anchorHash
+          const out = isGz ? await gzipJson(cleaned) : Buffer.from(JSON.stringify(cleaned), 'utf-8');
+          await this.atomicWrite(fileUri, out);
+          rewritten++;
+        } catch (err) {
+          // Unreadable files are left for loadDay() to quarantine; retry the rest next startup.
+          logger.warn(`Note anchor cleanup skipped ${fileUri.fsPath}`, err);
+          failures++;
+        }
+      }
+    }
+
+    if (failures === 0) {
+      await this.atomicWrite(markerUri, Buffer.from(new Date().toISOString(), 'utf-8'));
+    }
+    return rewritten;
+  }
+
+  /**
+   * Copies existing index.json, data/, and summaries/ to a new storage folder.
+   */
+  public async migrateToFolder(targetFolderUri: vscode.Uri, deleteOld: boolean): Promise<void> {
+    await this.flush();
+    await vscode.workspace.fs.createDirectory(targetFolderUri);
+
+    const copyIfExists = async (rel: string) => {
+      const src = vscode.Uri.joinPath(this.baseStorageUri, rel);
+      const dest = vscode.Uri.joinPath(targetFolderUri, rel);
+      try {
+        await vscode.workspace.fs.stat(src);
+        await vscode.workspace.fs.copy(src, dest, { overwrite: true });
+      } catch {
+        // Not present; skip
+      }
+    };
+
+    await copyIfExists('index.json');
+    await copyIfExists('data');
+    await copyIfExists('summaries');
+
+    const oldBase = this.baseStorageUri;
+    this.baseStorageUri = targetFolderUri;
+
+    if (deleteOld && oldBase.toString() !== targetFolderUri.toString()) {
+      await this.deleteDirectorySafely(vscode.Uri.joinPath(oldBase, 'data'));
+      await this.deleteDirectorySafely(vscode.Uri.joinPath(oldBase, 'summaries'));
+      try {
+        await vscode.workspace.fs.delete(vscode.Uri.joinPath(oldBase, 'index.json'), { useTrash: false });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public async clearToday(workspaceId: string): Promise<void> {
+    const today = getLocalDateString();
+    const folderUri = vscode.Uri.joinPath(this.baseStorageUri, 'data', workspaceId);
+    try {
+      const entries = await vscode.workspace.fs.readDirectory(folderUri);
+      for (const [name, type] of entries) {
+        if (type === vscode.FileType.File && name.startsWith(`${today}.`)) {
+          await vscode.workspace.fs.delete(vscode.Uri.joinPath(folderUri, name), { useTrash: false });
+        }
+      }
+    } catch {
+      // folder may not exist
+    }
+    this.isDirty = false;
+  }
+
+  /**
+   * Moves all history of `fromId` into `toId` (used after a project folder was moved or renamed).
+   * Day files are copied under non-clashing names (multiple files per date are merged on load),
+   * monthly summaries for the same month are combined, then the old workspace is removed.
+   * Copy-before-delete: an interruption leaves history duplicated in both places, never lost.
+   */
+  public async mergeWorkspaceHistory(fromId: string, toId: string): Promise<{ files: number; months: number }> {
+    if (fromId === toId) return { files: 0, months: 0 };
+    const fs = vscode.workspace.fs;
+    let files = 0;
+    let months = 0;
+
+    const srcData = vscode.Uri.joinPath(this.baseStorageUri, 'data', fromId);
+    const dstData = vscode.Uri.joinPath(this.baseStorageUri, 'data', toId);
+    await fs.createDirectory(dstData);
+    const taken = new Set((await this.readDirSafe(dstData)).map(([n]) => n));
+    for (const [name, type] of await this.readDirSafe(srcData)) {
+      if (type !== vscode.FileType.File || !/^\d{4}-\d{2}-\d{2}\..+\.json(\.gz)?$/.test(name)) continue;
+      const target = mergedDayFileName(name, taken);
+      taken.add(target);
+      await fs.copy(vscode.Uri.joinPath(srcData, name), vscode.Uri.joinPath(dstData, target), { overwrite: true });
+      files++;
+    }
+
+    const srcSum = vscode.Uri.joinPath(this.baseStorageUri, 'summaries', fromId);
+    const dstSum = vscode.Uri.joinPath(this.baseStorageUri, 'summaries', toId);
+    const srcSummaries = (await this.readDirSafe(srcSum)).filter(([n, t]) => t === vscode.FileType.File && n.endsWith('.json.gz'));
+    if (srcSummaries.length > 0) await fs.createDirectory(dstSum);
+    for (const [name] of srcSummaries) {
+      const incoming = await this.readSummaryFile(vscode.Uri.joinPath(srcSum, name));
+      if (!incoming) continue;
+      const dstUri = vscode.Uri.joinPath(dstSum, name);
+      const existing = await this.readSummaryFile(dstUri);
+      const merged = existing
+        ? combineMonthlySummaries(existing, incoming, toId)
+        : { ...incoming, workspaceId: toId };
+      await this.atomicWrite(dstUri, await gzipJson(merged));
+      months++;
+    }
+
+    const wasDirty = this.isDirty; // clearData resets the flag; keep pending saves of the open workspace
+    await this.clearData(fromId);
+    this.isDirty = wasDirty;
+    logger.info(`Merged workspace history ${fromId} -> ${toId}: ${files} day files, ${months} monthly summaries`);
+    return { files, months };
+  }
+
+  private async readDirSafe(uri: vscode.Uri): Promise<[string, vscode.FileType][]> {
+    try {
+      return await vscode.workspace.fs.readDirectory(uri);
+    } catch {
+      return [];
+    }
+  }
+
+  private async readSummaryFile(uri: vscode.Uri): Promise<MonthlySummary | null> {
+    try {
+      return await gunzipJson<MonthlySummary>(await vscode.workspace.fs.readFile(uri));
+    } catch {
+      return null;
+    }
   }
 
   public async clearData(workspaceId?: string): Promise<void> {

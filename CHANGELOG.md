@@ -4,11 +4,63 @@ Record of changes, enhancements, and milestones across versions of DevLog Studio
 
 ---
 
-## [Unreleased]
+## [1.0.0] - 2026-12-19
 
-### Planned
-- **Phase 9:** Terminal command tracking with secret redaction, debug session metrics, and privacy auditing.
-- **Phase 10:** Hardening, comprehensive performance profiling, and dual distribution to VS Code Marketplace and Open VSX.
+### Added
+- **When Did I Last Touch…?**: search recorded files, functions, branches and notes by when you last worked on them.
+- **Weekly Report** and **Summarize Branch** (paste-ready pull-request summary), in the Timeline `…` menu.
+- **CSV and Markdown timesheets** in Export Data…, per day or per branch, with optional rounding.
+- **Standup templates**: Daily Scrum, Slack one-liner, Jira/Tempo worklog, Manager update, Detailed log; new `{nextSteps}` and `{uncommitted}` placeholders.
+- **Bring History from a Moved Folder**: offered automatically when a project folder was moved or renamed.
+- **Privacy & Data…** and **Developer Tools…** menus (`devlogstudio.developerMode`).
+- `devlogstudio.respectGitignore` (default on): git-ignored files are not tracked or shown.
+- Get Started walkthrough with illustrations, opened once on first install.
+- **Report a Bug or Request a Feature…** with GitHub issue forms; bug reports prefill versions.
+- New icon, contributor guide (`CONTRIBUTING.md`) and integration tests.
+
+### Changed
+- Command Palette reduced to 11 commands; the rest moved to menus, title bars and right-click.
+- Notes store a one-way hash of the anchored line instead of the code; existing data is cleaned once on startup.
+- `devlogstudio.storagePath` is now machine-scoped (User settings only).
+- Errors in commands and event handlers are logged and reported instead of failing silently.
+
+### Fixed
+- Retention overwrote monthly summaries, losing earlier days of the month.
+- Memory could grow without limit on long days: terminal, task and debug events and per-file symbols are now capped.
+
+---
+
+## [0.7.0] - 2026-12-18
+
+### Added
+- **Storage Compression, Custom Path & Memory Optimization (Phase 12):**
+  - **Custom Storage Folder (`devlogstudio.storagePath`, `devlogstudio.changeStorageFolder`):** Lets users move DevLog data out of VS Code's `globalStorage` Cache folder onto any SSD/drive with safe data migration and automatic fallback.
+  - **Minified JSON & `.json.gz` Compression (`src/storage/compact.ts`, `src/storage/store.ts`, `src/storage/retention.ts`):** Minifies active daily writes, automatically compacts and gzips closed past days (`devlogstudio.storage.compressAfterDays`, default `1`) and monthly summaries into `.json.gz`, and transparently reads both `.json` and `.json.gz`.
+  - **Noise Pruning & Bounded Caches (`src/storage/compact.ts`, `src/tracking/symbolTracker.ts`):** Prunes transient zero-edit files, strips stale cursor/range metadata after 7 days, and caps `SymbolTracker` to a 10-document LRU cache.
+  - **Unit Tests:** Added `test/unit/compact.test.ts` covering noise pruning, 7-day metadata stripping, and gzip round-trip compression.
+
+---
+
+## [0.6.0] - 2026-12-17
+
+### Added
+- **Offline AI / Assisted Code Tracking & Review Queue (Phase 11):**
+  - **Pure Edit-Origin Classifier (`src/core/editOrigin.ts`):** Classifies edits locally into `manual` typing, `assisted` bursts (inline AI / bulk paste), and background `agent` edits with multi-cursor protection and false-positive suppression for Undo/Redo, format-on-save (`onWillSaveTextDocument`), and Git checkouts.
+  - **Needs Review Queue (`src/core/activityModel.ts`, `src/tracking/editorTracker.ts`):** Tracks `manualLines`, `assistedLines`, `agentLines`, `reviewMs`, and `unreviewedRanges` per file; auto-clears `needsReview` when you scroll through (`onDidChangeTextEditorVisibleRanges`) or manually edit those lines.
+  - **Timeline, Status Bar & Standup (`src/ui/timelineProvider.ts`, `src/ui/statusBar.ts`, `src/core/standupBuilder.ts`):** Displays `+X manual, +Y AI` splits and `Needs Review` badges in Timeline (click jumps to the first unreviewed line), pending review counts in the Status Bar tooltip, and `- Code split:` summaries in Standups.
+  - **Settings & Tests:** Added `devlogstudio.aiTracking.enabled` and `devlogstudio.aiTracking.autoMarkReviewedOnScroll`, plus unit tests in `test/unit/editOrigin.test.ts`.
+
+---
+
+## [0.5.0] - 2026-12-16
+
+### Added
+- **Terminal, Debug, Tasks & Privacy Controls (Phase 9):**
+  - **Opt-In Terminal Tracking (`src/tracking/terminalTracker.ts`, `src/core/redact.ts`, `src/core/classify.ts`):** Shell-integration command tracking (`off` by default, `namesOnly`, or `full` with layered secret redaction for tokens, passwords, URLs with credentials, env assignments, high-entropy strings, and custom regexes), low-confidence downgrade to `namesOnly`, 1-minute consecutive duplicate collapsing, and 500-event/day cap.
+  - **Debug & Task Tracking (`src/tracking/debugTaskTracker.ts`):** Records debug session durations/breakpoint counts and task runs/exit codes.
+  - **Timeline & Standup Activity (`src/ui/timelineProvider.ts`, `src/core/standupBuilder.ts`):** Added collapsed `Activity` group per session in Timeline and derived test-run / debug-session summaries in Standups.
+  - **Privacy Controls (`src/features/privacy.ts`, `src/commands/dataCommands.ts`):** Added **`What Does DevLog Store?`** (`devlogstudio.whatDoesDevLogStore`), **`Stop Tracking This Workspace`** (`devlogstudio.stopTrackingWorkspace` / `devlogstudio.ignoreWorkspaces`), and **`Clear Today Only`** inside `devlogstudio.clearData`.
+  - **Unit Tests:** Added `test/unit/redact.test.ts` covering 20+ command redaction cases and command classification.
 
 ---
 

@@ -15,6 +15,7 @@ export class StatusBarController implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private readonly timer: NodeJS.Timeout;
   private lastUpdatedAt = 0;
+  private lastPausedContext: boolean | undefined;
 
   constructor(
     private readonly activityModel: ActivityModel,
@@ -38,12 +39,18 @@ export class StatusBarController implements vscode.Disposable {
     this.lastUpdatedAt = now;
 
     const paused = this.activityModel.isTrackingPaused();
+    if (paused !== this.lastPausedContext) {
+      // Drives which Pause/Resume icon the Timeline title bar shows.
+      this.lastPausedContext = paused;
+      void vscode.commands.executeCommand('setContext', 'devlogstudio.paused', paused);
+    }
     const snapshot = this.activityModel.getSnapshot();
     const activeMs = getDayActiveMs(snapshot);
     const filesCount = Object.keys(snapshot.files).length;
     const branch = this.gitTracker ? this.gitTracker.getCurrentBranch() : this.activityModel.getCurrentBranch();
     const uncommittedCount = this.gitTracker ? this.gitTracker.getUncommittedTouchedFiles().length : 0;
     const openNextSteps = this.activityModel.getOpenNextStepsCount();
+    const needsReviewCount = this.activityModel.getFilesNeedingReview().length;
 
     let totalEdits = 0;
     for (const stats of Object.values(snapshot.files)) {
@@ -73,6 +80,9 @@ export class StatusBarController implements vscode.Disposable {
     }
     if (openNextSteps > 0) {
       tooltip.appendMarkdown(`- Open next steps: \`${openNextSteps}\`\n`);
+    }
+    if (needsReviewCount > 0) {
+      tooltip.appendMarkdown(`- Files needing review (AI/Assisted): \`${needsReviewCount}\`\n`);
     }
     tooltip.appendMarkdown(`\n*Click to open Timeline*`);
     this.item.tooltip = tooltip;

@@ -1,0 +1,58 @@
+name: Feature request
+description: Suggest an idea or improvement for DevLog Studio
+title: '[Feature]: '
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Please check the [existing issues](https://github.com/asarthak2003/DevLog-Studio/issues?q=is%3Aissue+label%3Aenhancement) first; if it's already there, a 👍 on that issue helps more than a duplicate.
+        DevLog Studio stays local-only: ideas that need a cloud service or sending data out of your machine are unlikely to be accepted.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: What are you trying to do, and what gets in the way today?
+      placeholder: e.g. At the end of the week I have to add up my hours by hand for my timesheet…
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like to happen?
+      description: Describe the feature as you imagine it. Where would you find it (a command, the Timeline, a setting)?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've tried
+      description: Workarounds, other extensions or settings you've used instead.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Timeline / tracking
+        - Standups & reports
+        - Notes & next steps
+        - Export & timesheets
+        - Privacy & data storage
+        - Git & branches
+        - Something else
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd be willing to help build this (see CONTRIBUTING.md)
+          required: false

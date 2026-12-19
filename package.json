@@ -2,9 +2,19 @@
   "name": "devlogstudio",
   "displayName": "DevLog Studio",
   "description": "Local-only activity tracking, automatic standups, and resume-context for developers.",
-  "version": "0.4.1",
+  "version": "1.0.0",
   "license": "SEE LICENSE IN LICENSE",
   "publisher": "asarthak2003",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#111827",
+    "theme": "dark"
+  },
+  "homepage": "https://github.com/asarthak2003/DevLog-Studio#readme",
+  "bugs": {
+    "url": "https://github.com/asarthak2003/DevLog-Studio/issues"
+  },
+  "qna": "marketplace",
   "engines": {
     "vscode": "^1.93.0"
   },
@@ -106,27 +116,37 @@
         {
           "command": "devlogstudio.generateStandup",
           "when": "view == devlogstudio.timeline",
-          "group": "navigation"
+          "group": "navigation@1"
         },
         {
-          "command": "devlogstudio.refreshTimeline",
+          "command": "devlogstudio.resumeLastSession",
           "when": "view == devlogstudio.timeline",
-          "group": "navigation"
+          "group": "navigation@2"
         },
         {
           "command": "devlogstudio.togglePause",
-          "when": "view == devlogstudio.timeline",
-          "group": "navigation"
+          "when": "view == devlogstudio.timeline && !devlogstudio.paused",
+          "group": "navigation@3"
+        },
+        {
+          "command": "devlogstudio.resumeTracking",
+          "when": "view == devlogstudio.timeline && devlogstudio.paused",
+          "group": "navigation@3"
         },
         {
           "command": "devlogstudio.toggleShowAllProjects",
           "when": "view == devlogstudio.timeline",
-          "group": "navigation"
+          "group": "1_view@1"
+        },
+        {
+          "command": "devlogstudio.refreshTimeline",
+          "when": "view == devlogstudio.timeline",
+          "group": "1_view@2"
         },
         {
           "command": "devlogstudio.openDataFolder",
           "when": "view == devlogstudio.timeline",
-          "group": "secondary"
+          "group": "2_data@1"
         },
         {
           "command": "devlogstudio.toggleShowAllUncommitted",
@@ -139,9 +159,19 @@
           "group": "navigation"
         },
         {
-          "command": "devlogstudio.resumeLastSession",
+          "command": "devlogstudio.searchHistory",
           "when": "view == devlogstudio.timeline",
-          "group": "navigation"
+          "group": "0_report@1"
+        },
+        {
+          "command": "devlogstudio.weeklyReport",
+          "when": "view == devlogstudio.timeline",
+          "group": "0_report@2"
+        },
+        {
+          "command": "devlogstudio.summarizeBranch",
+          "when": "view == devlogstudio.timeline",
+          "group": "0_report@3"
         }
       ],
       "view/item/context": [
@@ -179,6 +209,11 @@
           "command": "devlogstudio.ignoreFolder",
           "when": "view == devlogstudio.timeline && viewItem == file",
           "group": "2_ignore@2"
+        },
+        {
+          "command": "devlogstudio.summarizeBranch",
+          "when": "view == devlogstudio.timeline && viewItem == branch",
+          "group": "1_branch@1"
         }
       ],
       "commandPalette": [
@@ -233,6 +268,82 @@
         {
           "command": "devlogstudio.deleteNoteById",
           "when": "false"
+        },
+        {
+          "command": "devlogstudio.resumeTracking",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.dumpModel",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.flushNow",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.showLog",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.openDataFolder",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.clearData",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.whatDoesDevLogStore",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.stopTrackingWorkspace",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.changeStorageFolder",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.refreshTimeline",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.toggleShowAllProjects",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.toggleShowAllUncommitted",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.addNextStep",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.toggleNoteDoneAtCursor",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.deleteNoteAtCursor",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.developerTools",
+          "when": "config.devlogstudio.developerMode"
+        },
+        {
+          "command": "devlogstudio.mergeWorkspaceHistory",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.weeklyReport",
+          "when": "false"
+        },
+        {
+          "command": "devlogstudio.summarizeBranch",
+          "when": "false"
         }
       ]
     },
@@ -245,7 +356,14 @@
       {
         "command": "devlogstudio.togglePause",
         "title": "Pause/Resume Tracking",
-        "category": "DevLog Studio"
+        "category": "DevLog Studio",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "devlogstudio.resumeTracking",
+        "title": "Resume Tracking",
+        "category": "DevLog Studio",
+        "icon": "$(debug-start)"
       },
       {
         "command": "devlogstudio.dumpModel",
@@ -259,7 +377,7 @@
       },
       {
         "command": "devlogstudio.exportData",
-        "title": "Export Data",
+        "title": "Export Data…",
         "category": "DevLog Studio"
       },
       {
@@ -321,7 +439,7 @@
       },
       {
         "command": "devlogstudio.generateStandup",
-        "title": "Generate Standup",
+        "title": "Generate Standup…",
         "category": "DevLog Studio",
         "icon": "$(megaphone)"
       },
@@ -339,7 +457,7 @@
       },
       {
         "command": "devlogstudio.addNote",
-        "title": "Add Note Here",
+        "title": "Add Note or Next Step…",
         "category": "DevLog Studio",
         "icon": "$(add)"
       },
@@ -380,7 +498,7 @@
       },
       {
         "command": "devlogstudio.manageNotes",
-        "title": "View / Jump to Notes",
+        "title": "Notes…",
         "category": "DevLog Studio"
       },
       {
@@ -397,6 +515,123 @@
         "command": "devlogstudio.deleteNoteById",
         "title": "Delete Note by ID",
         "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.whatDoesDevLogStore",
+        "title": "What Does DevLog Store?",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.stopTrackingWorkspace",
+        "title": "Stop Tracking This Workspace",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.changeStorageFolder",
+        "title": "Change Data Storage Folder",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.reportIssue",
+        "title": "Report a Bug or Request a Feature…",
+        "category": "DevLog Studio",
+        "icon": "$(feedback)"
+      },
+      {
+        "command": "devlogstudio.privacyAndData",
+        "title": "Privacy & Data…",
+        "category": "DevLog Studio",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "devlogstudio.developerTools",
+        "title": "Developer Tools…",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.getStarted",
+        "title": "Get Started",
+        "category": "DevLog Studio"
+      },
+      {
+        "command": "devlogstudio.searchHistory",
+        "title": "When Did I Last Touch…?",
+        "category": "DevLog Studio",
+        "icon": "$(search)"
+      },
+      {
+        "command": "devlogstudio.summarizeBranch",
+        "title": "Summarize Branch…",
+        "category": "DevLog Studio",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "devlogstudio.weeklyReport",
+        "title": "Weekly Report…",
+        "category": "DevLog Studio",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "devlogstudio.mergeWorkspaceHistory",
+        "title": "Bring History from a Moved Folder…",
+        "category": "DevLog Studio"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "devlogstudio.gettingStarted",
+        "title": "Get Started with DevLog Studio",
+        "description": "Learn how DevLog Studio tracks your work locally, builds standups, and protects your privacy.",
+        "steps": [
+          {
+            "id": "localTracking",
+            "title": "100% Local & Private Tracking",
+            "description": "DevLog records active time, edited files, functions and Git branches entirely on your machine: no network requests, no telemetry, no API keys.\nFile contents and diffs are never stored, only relative paths, durations and counts. Terminal tracking is off by default.\n[What Does DevLog Store?](command:devlogstudio.whatDoesDevLogStore)",
+            "media": {
+              "svg": "media/walkthrough/01-local-tracking.svg",
+              "altText": "Illustration: a laptop with a padlock, next to a crossed-out cloud."
+            },
+            "completionEvents": [
+              "onCommand:devlogstudio.whatDoesDevLogStore"
+            ]
+          },
+          {
+            "id": "timeline",
+            "title": "Browse Timeline & Uncommitted Work",
+            "description": "Open the DevLog Studio logbook icon in the Activity Bar to browse Day → Branch → Session → File, see touched uncommitted files, and your notes.\nThe Timeline’s … menu also has When Did I Last Touch…?, Weekly Report and Summarize Branch.\n[Open the Timeline](command:devlogstudio.openTimeline)",
+            "media": {
+              "svg": "media/walkthrough/02-timeline.svg",
+              "altText": "Illustration: the Timeline view showing today, a branch, a session and two files."
+            },
+            "completionEvents": [
+              "onView:devlogstudio.timeline"
+            ]
+          },
+          {
+            "id": "standup",
+            "title": "Generate Standups in One Click",
+            "description": "Press Ctrl+Alt+S (Cmd+Alt+S on macOS) for a standup since your last working day, today, yesterday, the last 7 days or a custom range.\nChoose Markdown, Plain Text, Slack or a template (Daily Scrum, Slack one-liner, Jira/Tempo worklog, Manager update, Detailed log). It is copied to your clipboard.\n[Generate a Standup](command:devlogstudio.generateStandup)",
+            "media": {
+              "svg": "media/walkthrough/03-standup.svg",
+              "altText": "Illustration: a log page turning into a checklist message."
+            },
+            "completionEvents": [
+              "onCommand:devlogstudio.generateStandup"
+            ]
+          },
+          {
+            "id": "notesPrivacy",
+            "title": "Notes, Resume & Storage Controls",
+            "description": "Add a note with Ctrl+Alt+N (start it with ! for a next step); it follows its line as you edit. Ctrl+Alt+R reopens your last session.\nPrivacy & Data… lets you export a timesheet, move or merge your data, or clear it.\n[Add a Note](command:devlogstudio.addNote) · [Privacy & Data…](command:devlogstudio.privacyAndData)",
+            "media": {
+              "svg": "media/walkthrough/04-notes-privacy.svg",
+              "altText": "Illustration: a code line with a bookmark in the gutter, a next-step sticky note and a shield."
+            },
+            "completionEvents": [
+              "onCommand:devlogstudio.addNote"
+            ]
+          }
+        ]
       }
     ],
     "keybindings": [
@@ -461,6 +696,13 @@
           "scope": "resource",
           "description": "Glob patterns of files and directories to ignore.",
           "markdownDescription": "Glob patterns matched against workspace-relative file paths. Activity inside files or directories matching any pattern is completely excluded from tracking."
+        },
+        "devlogstudio.respectGitignore": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Do not track files that your .gitignore excludes.",
+          "markdownDescription": "When enabled, files excluded by your `.gitignore` (build output, local notes, secrets) are not tracked and are hidden from the Timeline. Requires the built-in Git extension."
         },
         "devlogstudio.minTouchSeconds": {
           "type": "number",
@@ -560,8 +802,8 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Store up to 80 characters of the anchored line to keep notes aligned after edits.",
-          "markdownDescription": "When enabled (`true`), DevLog Studio stores a short trimmed snippet (max 80 chars) of the line where you added a note so it can automatically re-anchor if lines move. Set to `false` to store line numbers only."
+          "description": "Store a one-way hash of the line where a note was added, so notes stay aligned after edits. The code itself is never stored.",
+          "markdownDescription": "When enabled, DevLog Studio stores a one-way SHA-256 fingerprint of the line where you added a note (never the code itself) so the note can re-anchor if lines move. Set to `false` to store line numbers only."
         },
         "devlogstudio.notes.includeInStandup": {
           "type": "boolean",
@@ -569,6 +811,88 @@
           "scope": "window",
           "description": "Include saved notes and next steps in generated standup summaries.",
           "markdownDescription": "When enabled (`true`), **Generate Standup** includes a `- Notes:` line listing saved notes and next steps from the selected date range. Default is `false`."
+        },
+        "devlogstudio.terminal.mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "namesOnly",
+            "full"
+          ],
+          "default": "off",
+          "scope": "window",
+          "description": "Controls whether shell-integrated terminal commands are recorded locally.",
+          "markdownDescription": "Opt-in terminal command tracking mode: `off` (default, nothing recorded), `namesOnly` (executable + subcommand only, e.g. `npm test`), or `full` (full command line after automatic secret redaction)."
+        },
+        "devlogstudio.terminal.redactPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "window",
+          "description": "Additional custom regex patterns to mask with *** in recorded terminal commands.",
+          "markdownDescription": "Optional array of JavaScript regular expression strings. Any matching text in terminal commands (when `devlogstudio.terminal.mode` is `full`) is replaced with `***` before storage."
+        },
+        "devlogstudio.terminal.excludeCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "ssh",
+            "gpg",
+            "pass",
+            "aws configure"
+          ],
+          "scope": "window",
+          "description": "Commands that are never recorded in DevLog Studio.",
+          "markdownDescription": "List of command prefixes that are completely excluded from terminal tracking regardless of `devlogstudio.terminal.mode`."
+        },
+        "devlogstudio.ignoreWorkspaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "window",
+          "description": "Workspace folder paths or workspace IDs excluded from DevLog Studio tracking.",
+          "markdownDescription": "List of workspace folder paths or 12-character DevLog workspace IDs where tracking is disabled. Use **DevLog Studio: Stop Tracking This Workspace** to add the current workspace."
+        },
+        "devlogstudio.aiTracking.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Classify edits locally into manual typing vs. AI/assisted bursts and background agent edits.",
+          "markdownDescription": "When enabled (`true`), DevLog Studio locally classifies edits into **manual** typing, **assisted** bursts, and background **agent** edits (100% offline, zero API keys, zero file contents stored), and flags unreviewed AI/agent changes."
+        },
+        "devlogstudio.aiTracking.autoMarkReviewedOnScroll": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Automatically clear the Needs Review flag once you scroll through AI-edited lines.",
+          "markdownDescription": "When enabled (`true`), scrolling through AI/agent-edited line ranges in an active editor automatically marks those ranges as reviewed. Default is `true`."
+        },
+        "devlogstudio.storagePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Optional custom directory path for storing DevLog Studio data instead of VS Code's globalStorage.",
+          "markdownDescription": "Folder where DevLog Studio stores its data instead of VS Code's own storage. One folder per computer: set it in User settings (project settings can't change it). Use **Privacy & Data… → Change Data Storage Folder…** to move existing data along."
+        },
+        "devlogstudio.storage.compressAfterDays": {
+          "type": "number",
+          "default": 1,
+          "minimum": 1,
+          "scope": "window",
+          "description": "Compress closed daily log files older than this many days into .json.gz.",
+          "markdownDescription": "Number of days after which closed daily logs are compacted and gzip-compressed (`.json.gz`), shrinking disk footprint by ~80%. Minimum is `1` day."
+        },
+        "devlogstudio.developerMode": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Show the Developer Tools command (log, model dump, manual flush) in the Command Palette."
         }
       }
     }

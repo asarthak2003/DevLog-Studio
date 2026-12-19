@@ -1,6 +1,8 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { registerSafeCommand } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
+import { UserNote } from '../core/types';
 import { addNoteAtCursor } from '../features/notes';
 import { GitTracker } from '../tracking/gitTracker';
 import { NotesDecorations } from '../ui/notesDecorations';
@@ -37,7 +39,7 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
   };
 
   return [
-    vscode.commands.registerCommand('devlogstudio.addNote', async () => {
+    registerSafeCommand('devlogstudio.addNote', async () => {
       const added = await addNoteAtCursor(activityModel, gitTracker, 'note', refreshAll);
       if (added) {
         vscode.window.showInformationMessage(
@@ -46,20 +48,20 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       }
     }),
 
-    vscode.commands.registerCommand('devlogstudio.addNextStep', async () => {
+    registerSafeCommand('devlogstudio.addNextStep', async () => {
       const added = await addNoteAtCursor(activityModel, gitTracker, 'next', refreshAll);
       if (added) {
         vscode.window.showInformationMessage('DevLog Studio: Next step saved.');
       }
     }),
 
-    vscode.commands.registerCommand('devlogstudio.toggleNoteDone', (node?: NoteTreeItemNode) => {
+    registerSafeCommand('devlogstudio.toggleNoteDone', (node?: NoteTreeItemNode) => {
       if (!node || node.kind !== 'userNote') return;
       activityModel.updateNote(node.note.id, { done: !node.note.done });
       refreshAll();
     }),
 
-    vscode.commands.registerCommand('devlogstudio.editNote', async (node?: NoteTreeItemNode) => {
+    registerSafeCommand('devlogstudio.editNote', async (node?: NoteTreeItemNode) => {
       if (!node || node.kind !== 'userNote') return;
       const updatedText = await vscode.window.showInputBox({
         prompt: 'Edit note text',
@@ -72,13 +74,13 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       notesDecorations.refreshAllVisibleEditors();
     }),
 
-    vscode.commands.registerCommand('devlogstudio.deleteNote', (node?: NoteTreeItemNode) => {
+    registerSafeCommand('devlogstudio.deleteNote', (node?: NoteTreeItemNode) => {
       if (!node || node.kind !== 'userNote') return;
       activityModel.deleteNote(node.note.id);
       refreshAll();
     }),
 
-    vscode.commands.registerCommand('devlogstudio.openNote', async (uri?: vscode.Uri, line = 0) => {
+    registerSafeCommand('devlogstudio.openNote', async (uri?: vscode.Uri, line = 0) => {
       if (!uri) return;
       try {
         const doc = await vscode.workspace.openTextDocument(uri);
@@ -92,7 +94,7 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       }
     }),
 
-    vscode.commands.registerCommand('devlogstudio.toggleNoteDoneById', (noteId?: string) => {
+    registerSafeCommand('devlogstudio.toggleNoteDoneById', (noteId?: string) => {
       if (!noteId) return;
       const existing = activityModel.getNotes().find((n) => n.id === noteId);
       if (!existing) return;
@@ -100,7 +102,7 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       refreshAll();
     }),
 
-    vscode.commands.registerCommand('devlogstudio.editNoteById', async (noteId?: string) => {
+    registerSafeCommand('devlogstudio.editNoteById', async (noteId?: string) => {
       if (!noteId) return;
       const existing = activityModel.getNotes().find((n) => n.id === noteId);
       if (!existing) return;
@@ -115,14 +117,14 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       notesDecorations.refreshAllVisibleEditors();
     }),
 
-    vscode.commands.registerCommand('devlogstudio.deleteNoteById', (noteId?: string) => {
+    registerSafeCommand('devlogstudio.deleteNoteById', (noteId?: string) => {
       if (!noteId) return;
       if (activityModel.deleteNote(noteId)) {
         refreshAll();
       }
     }),
 
-    vscode.commands.registerCommand('devlogstudio.deleteNoteAtCursor', () => {
+    registerSafeCommand('devlogstudio.deleteNoteAtCursor', () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.document.uri.scheme !== 'file') return;
       const rel = vscode.workspace.asRelativePath(editor.document.uri, false);
@@ -139,7 +141,7 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       vscode.window.showInformationMessage(`DevLog Studio: Removed ${matching.length} note(s) from line ${line + 1}.`);
     }),
 
-    vscode.commands.registerCommand('devlogstudio.toggleNoteDoneAtCursor', () => {
+    registerSafeCommand('devlogstudio.toggleNoteDoneAtCursor', () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.document.uri.scheme !== 'file') return;
       const rel = vscode.workspace.asRelativePath(editor.document.uri, false);
@@ -155,24 +157,54 @@ export function registerNoteCommands(deps: NoteCommandDeps): vscode.Disposable[]
       refreshAll();
     }),
 
-    vscode.commands.registerCommand('devlogstudio.manageNotes', async () => {
-      const notes = activityModel.getNotes();
-      if (notes.length === 0) {
-        vscode.window.showInformationMessage('DevLog Studio: No saved notes yet.');
+    registerSafeCommand('devlogstudio.manageNotes', async () => {
+      if (activityModel.getNotes().length === 0) {
+        vscode.window.showInformationMessage(
+          'DevLog Studio: No notes yet. Press Ctrl+Alt+N in an editor to add one.'
+        );
         return;
       }
-      const picks = notes.map((n) => ({
-        label: `${n.done ? '$(pass-filled)' : n.kind === 'next' ? '$(arrow-circle-right)' : '$(note)'} ${n.text}`,
-        description: `${n.file}:${n.line + 1}${n.stale ? ' (stale)' : ''}`,
-        note: n,
-      }));
-      const picked = await vscode.window.showQuickPick(picks, {
-        placeHolder: 'Select a note to jump to its line',
-        matchOnDescription: true,
+
+      // One place to find, open, complete, edit and delete notes (replaces several palette commands).
+      const doneButton: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('check'), tooltip: 'Toggle done' };
+      const editButton: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('edit'), tooltip: 'Edit note' };
+      const deleteButton: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete note' };
+
+      type NoteItem = vscode.QuickPickItem & { note: UserNote };
+      const buildItems = (): NoteItem[] =>
+        activityModel.getNotes().map((n) => ({
+          label: `${n.done ? '$(pass-filled)' : n.kind === 'next' ? '$(arrow-circle-right)' : '$(note)'} ${n.text}`,
+          description: `${n.file}:${n.line + 1}${n.stale ? ' (stale)' : ''}`,
+          buttons: [doneButton, editButton, deleteButton],
+          note: n,
+        }));
+
+      const qp = vscode.window.createQuickPick<NoteItem>();
+      qp.title = 'DevLog Studio: Notes & Next Steps';
+      qp.placeholder = 'Pick a note to jump to it, or use the buttons to complete, edit or delete';
+      qp.matchOnDescription = true;
+      qp.items = buildItems();
+
+      qp.onDidTriggerItemButton(async ({ item, button }) => {
+        if (button === editButton) {
+          qp.hide();
+          await vscode.commands.executeCommand('devlogstudio.editNoteById', item.note.id);
+          return;
+        }
+        const cmd = button === doneButton ? 'devlogstudio.toggleNoteDoneById' : 'devlogstudio.deleteNoteById';
+        await vscode.commands.executeCommand(cmd, item.note.id);
+        qp.items = buildItems();
+        if (qp.items.length === 0) qp.hide();
       });
-      if (!picked) return;
-      const fullPath = folderPath ? path.join(folderPath, picked.note.file) : picked.note.file;
-      await vscode.commands.executeCommand('devlogstudio.openNote', vscode.Uri.file(fullPath), picked.note.line);
+      qp.onDidAccept(async () => {
+        const picked = qp.selectedItems[0];
+        qp.hide();
+        if (!picked) return;
+        const fullPath = folderPath ? path.join(folderPath, picked.note.file) : picked.note.file;
+        await vscode.commands.executeCommand('devlogstudio.openNote', vscode.Uri.file(fullPath), picked.note.line);
+      });
+      qp.onDidHide(() => qp.dispose());
+      qp.show();
     }),
   ];
 }

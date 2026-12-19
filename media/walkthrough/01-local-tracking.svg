@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" width="400" height="260"><rect x="4" y="4" width="392" height="252" rx="24" fill="#FFF4CC"/>
+<!-- laptop -->
+<rect x="66" y="54" width="170" height="114" rx="12" fill="#1F2A44"/>
+<rect x="60" y="48" width="170" height="114" rx="12" fill="#FFFDF7" stroke="#1F2A44" stroke-width="4"/>
+<rect x="80" y="72" width="60" height="12" rx="6" fill="#2EC4B6"/><rect x="146" y="72" width="26" height="12" rx="6" fill="#4D7CFE"/>
+<rect x="80" y="96" width="30" height="12" rx="6" fill="#FF6B5B"/><rect x="116" y="96" width="72" height="12" rx="6" fill="#2EC4B6"/>
+<rect x="80" y="120" width="96" height="12" rx="6" fill="#4D7CFE"/>
+<path d="M36 176 h228 l-14 22 h-200 z" fill="#FFD449" stroke="#1F2A44" stroke-width="4" stroke-linejoin="round"/>
+<!-- padlock on screen corner -->
+<rect x="196" y="118" width="40" height="34" rx="7" fill="#FFD449" stroke="#1F2A44" stroke-width="4"/>
+<path d="M204 118 v-8 a12 12 0 0 1 24 0 v8" fill="none" stroke="#1F2A44" stroke-width="4"/>
+<circle cx="216" cy="135" r="4" fill="#1F2A44"/>
+<!-- crossed-out cloud -->
+<path d="M290 120 a22 22 0 0 1 4 -43 a28 28 0 0 1 52 8 a18 18 0 0 1 2 35 z" fill="#FFFDF7" stroke="#1F2A44" stroke-width="4" stroke-linejoin="round"/>
+<line x1="286" y1="66" x2="356" y2="132" stroke="#FF6B5B" stroke-width="8" stroke-linecap="round"/>
+<text x="320" y="170" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1F2A44">no cloud</text>
+<text x="150" y="232" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1F2A44">stays on your machine</text>
+</svg>

@@ -1,14 +1,27 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
 import { formatCommitSubjectWithPR } from '../core/gitStateDiff';
 import { formatSymbolDisplayLabel } from '../core/symbolResolver';
-import { DayLog, FileStats, Session } from '../core/types';
+import { DayLog, FileStats, Session, TimelineEvent } from '../core/types';
 import { Store } from '../storage/store';
 import { GitTracker } from '../tracking/gitTracker';
 import { formatDayLabel, formatDuration, formatRange, getLocalDateString } from '../util/time';
-import { BranchNode, CommitNode, DayNode, FileNode, ProjectNode, RepoNode, SessionNode, SymbolNode, TimelineNode } from './timelineNodes';
+import {
+  ActivityEventNode,
+  ActivityGroupNode,
+  BranchNode,
+  CommitNode,
+  DayNode,
+  FileNode,
+  ProjectNode,
+  RepoNode,
+  SessionNode,
+  SymbolNode,
+  TimelineNode,
+} from './timelineNodes';
 
 const MAX_RECENT_DAYS = 7;
 const MAX_FILES_PER_SESSION = 50;
@@ -31,10 +44,13 @@ export function sortSessionFiles(
   log: DayLog
 ): Array<{ relativePath: string; stats: FileStats }> {
   const items: Array<{ relativePath: string; stats: FileStats }> = [];
+  const seen = new Set<string>();
   if (session.files && session.files.length > 0) {
     for (const relativePath of session.files) {
+      if (seen.has(relativePath)) continue;
       const stats = log.files[relativePath];
       if (stats) {
+        seen.add(relativePath);
         items.push({ relativePath, stats });
       }
     }
@@ -72,7 +88,7 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
     this.treeView = treeView;
     this.updateViewHeader();
 
-    return treeView.onDidChangeVisibility((e) => {
+    return safeEvent(treeView.onDidChangeVisibility, 'onDidChangeVisibility')((e) => {
       if (e.visible && this.pendingRefresh) {
         this.pendingRefresh = false;
         this.fireRefresh();
@@ -249,11 +265,17 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         item.id = `day:${element.workspaceId}:${element.date}/session:${element.sessionId}/file:${element.relativePath}`;
 
         const parts = [formatDuration(element.stats.activeMs)];
-        if (element.stats.linesAdded > 0 || element.stats.linesRemoved > 0) {
+        const aiLines = (element.stats.assistedLines || 0) + (element.stats.agentLines || 0);
+        if (aiLines > 0) {
+          parts.push(`+${element.stats.manualLines || 0} manual, +${aiLines} AI`);
+        } else if (element.stats.linesAdded > 0 || element.stats.linesRemoved > 0) {
           parts.push(`+${element.stats.linesAdded} −${element.stats.linesRemoved}`);
         }
         if (hasSymbols) {
           parts.push(`${symbolCount} sym`);
+        }
+        if (element.stats.needsReview) {
+          parts.push('Needs Review');
         }
         if (element.deleted) {
           parts.unshift('(deleted)');
@@ -276,6 +298,14 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
         tooltip.appendMarkdown(`- Active time: \`${formatDuration(element.stats.activeMs)}\`\n`);
         tooltip.appendMarkdown(`- Edits: \`${element.stats.editCount}\`\n`);
         tooltip.appendMarkdown(`- Lines: \`+${element.stats.linesAdded}\` / \`−${element.stats.linesRemoved}\``);
+        if (aiLines > 0) {
+          tooltip.appendMarkdown(
+            `\n- Origin split: \`+${element.stats.manualLines || 0}\` manual · \`+${element.stats.assistedLines || 0}\` assisted · \`+${element.stats.agentLines || 0}\` agent`
+          );
+        }
+        if (element.stats.needsReview) {
+          tooltip.appendMarkdown(`\n- **Status:** Needs Review *(scroll or edit to mark reviewed)*`);
+        }
         if (element.deleted) {
           tooltip.appendMarkdown(`\n\n*(File no longer exists on disk)*`);
         }
@@ -286,6 +316,17 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
             command: 'devlogstudio.openDeletedFileNotice',
             title: 'File Deleted',
             arguments: [element.relativePath],
+          };
+        } else if (
+          element.stats.needsReview &&
+          element.stats.unreviewedRanges &&
+          element.stats.unreviewedRanges.length > 0
+        ) {
+          const firstLine = element.stats.unreviewedRanges[0].startLine;
+          item.command = {
+            command: 'vscode.open',
+            title: 'Review AI Changes',
+            arguments: [fileUri, { selection: new vscode.Range(firstLine, 0, firstLine, 0) }],
           };
         } else {
           item.command = {
@@ -330,6 +371,50 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
             arguments: [vscode.Uri.file(fullPath), element.symbolPath, element.stats.lastKnownLine],
           };
         }
+        return item;
+      }
+
+      case 'activityGroup': {
+        const item = new vscode.TreeItem(
+          'Activity',
+          vscode.TreeItemCollapsibleState.Collapsed
+        );
+        item.id = `day:${element.workspaceId}:${element.date}/session:${element.sessionId}/activity`;
+        item.description = `${element.events.length} ${element.events.length === 1 ? 'event' : 'events'}`;
+        item.iconPath = new vscode.ThemeIcon('pulse');
+        item.contextValue = 'activityGroup';
+        return item;
+      }
+
+      case 'activityEvent': {
+        const ev = element.event;
+        let label = ev.type.toUpperCase();
+        let icon = 'terminal';
+        const descParts: string[] = [];
+
+        if (ev.type === 'terminal') {
+          const cmd = typeof ev.command === 'string' ? ev.command : 'terminal';
+          const count = typeof ev.count === 'number' && ev.count > 1 ? ` ×${ev.count}` : '';
+          label = `${cmd}${count}`;
+          icon = 'terminal';
+          if (typeof ev.category === 'string') descParts.push(ev.category);
+          if (typeof ev.exitCode === 'number' && ev.exitCode !== 0) descParts.push(`exit ${ev.exitCode}`);
+        } else if (ev.type === 'debug') {
+          label = typeof ev.name === 'string' ? ev.name : 'Debug session';
+          icon = 'debug-alt';
+          if (typeof ev.durationMs === 'number') descParts.push(formatDuration(ev.durationMs));
+        } else if (ev.type === 'task') {
+          label = typeof ev.name === 'string' ? ev.name : 'Task';
+          icon = 'tools';
+          if (typeof ev.category === 'string') descParts.push(ev.category);
+          if (typeof ev.exitCode === 'number' && ev.exitCode !== 0) descParts.push(`exit ${ev.exitCode}`);
+        }
+
+        const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
+        item.id = `day:${element.workspaceId}:${element.date}/session:${element.sessionId}/activity/${element.index}:${ev.time}`;
+        item.description = descParts.join(' · ');
+        item.iconPath = new vscode.ThemeIcon(icon);
+        item.contextValue = 'activityEvent';
         return item;
       }
 
@@ -519,7 +604,17 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
     }
 
     if (element.kind === 'session') {
-      const sorted = sortSessionFiles(element.session, element.log);
+      let sorted = sortSessionFiles(element.session, element.log);
+      // Hide git-ignored files (e.g. local notes folders) recorded on earlier days too.
+      if (this.gitTracker && element.folderPath && sorted.length > 0) {
+        const folder = element.folderPath;
+        const ignored = await this.gitTracker.filterGitIgnored(
+          sorted.map((f) => path.join(folder, f.relativePath))
+        );
+        if (ignored.size > 0) {
+          sorted = sorted.filter((f) => !ignored.has(path.join(folder, f.relativePath)));
+        }
+      }
       const visible = sorted.slice(0, MAX_FILES_PER_SESSION);
       const nodes: TimelineNode[] = await Promise.all(
         visible.map<Promise<FileNode>>(async ({ relativePath, stats }) => {
@@ -556,7 +651,35 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
           remainingCount: sorted.length - MAX_FILES_PER_SESSION,
         });
       }
+
+      const sessionActivity = (element.log.events || []).filter(
+        (ev: TimelineEvent) =>
+          (ev.type === 'terminal' || ev.type === 'debug' || ev.type === 'task') &&
+          ev.time >= element.session.start &&
+          ev.time <= element.session.end + 5_000
+      );
+      if (sessionActivity.length > 0) {
+        nodes.push({
+          kind: 'activityGroup',
+          workspaceId: element.workspaceId,
+          date: element.date,
+          sessionId: element.session.id,
+          events: sessionActivity,
+        } as ActivityGroupNode);
+      }
+
       return nodes;
+    }
+
+    if (element.kind === 'activityGroup') {
+      return element.events.map<ActivityEventNode>((ev, index) => ({
+        kind: 'activityEvent',
+        workspaceId: element.workspaceId,
+        date: element.date,
+        sessionId: element.sessionId,
+        event: ev,
+        index,
+      }));
     }
 
     if (element.kind === 'file') {

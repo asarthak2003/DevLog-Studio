@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
+import { classifyEditOrigin } from '../core/editOrigin';
 import { HeartbeatTracker } from '../core/heartbeat';
 import { IgnoreFilter } from '../core/ignore';
 import { DayLog } from '../core/types';
@@ -15,6 +17,11 @@ export class EditorTracker implements vscode.Disposable {
   private symbolTracker?: SymbolTracker;
   private gitTracker?: GitTracker;
   private onFilesChanged?: () => void;
+  private readonly savingUris = new Map<string, number>();
+  private isWindowFocused = vscode.window.state.focused;
+  // Cached so keystroke/scroll handlers never call getConfiguration(); refreshed in updateConfiguration().
+  private aiTrackingEnabled = true;
+  private autoMarkReviewedOnScroll = true;
 
   constructor(
     model: ActivityModel,
@@ -34,6 +41,16 @@ export class EditorTracker implements vscode.Disposable {
     this.onFilesChanged = onFilesChanged;
 
     this.registerListeners();
+    this.updateConfiguration();
+
+    // A file turned out to be git-ignored: drop what was recorded for it today.
+    this.gitTracker?.setOnIgnoredDiscovered((uri) => {
+      const rel = vscode.workspace.asRelativePath(uri, false);
+      if (this.model.getFileStats(rel)) {
+        this.model.deleteFile(rel);
+        this.onFilesChanged?.();
+      }
+    });
   }
 
   private getRelativePath(uri: vscode.Uri): string | null {
@@ -43,6 +60,12 @@ export class EditorTracker implements vscode.Disposable {
 
     const relative = vscode.workspace.asRelativePath(uri, false);
     if (this.ignoreFilter.isIgnored(uri.scheme, relative)) {
+      return null;
+    }
+
+    // Cache-only check (never awaits on the hot path). Unknown files are tracked until the
+    // background check answers; if ignored, they are removed via onIgnoredDiscovered.
+    if (this.gitTracker?.isGitIgnoredCached(uri) === true) {
       return null;
     }
 
@@ -81,7 +104,7 @@ export class EditorTracker implements vscode.Disposable {
   private registerListeners(): void {
     // 1. Active editor switched
     this.disposables.push(
-      vscode.window.onDidChangeActiveTextEditor((editor) => {
+      safeEvent(vscode.window.onDidChangeActiveTextEditor, 'onDidChangeActiveTextEditor')((editor) => {
         if (!editor || this.model.isTrackingPaused()) {
           return;
         }
@@ -92,7 +115,7 @@ export class EditorTracker implements vscode.Disposable {
 
     // 2. Cursor selection changed
     this.disposables.push(
-      vscode.window.onDidChangeTextEditorSelection((e) => {
+      safeEvent(vscode.window.onDidChangeTextEditorSelection, 'onDidChangeTextEditorSelection')((e) => {
         if (this.model.isTrackingPaused()) return;
         const file = this.getRelativePath(e.textEditor.document.uri);
         if (!file) return;
@@ -108,7 +131,7 @@ export class EditorTracker implements vscode.Disposable {
 
     // 3. Scroll / Visible ranges changed
     this.disposables.push(
-      vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
+      safeEvent(vscode.window.onDidChangeTextEditorVisibleRanges, 'onDidChangeTextEditorVisibleRanges')((e) => {
         if (this.model.isTrackingPaused()) return;
         const file = this.getRelativePath(e.textEditor.document.uri);
         if (!file) return;
@@ -117,14 +140,21 @@ export class EditorTracker implements vscode.Disposable {
 
         if (e.visibleRanges.length > 0) {
           const primary = e.visibleRanges[0];
-          this.model.recordVisibleRange(file, primary.start.line, primary.end.line, Date.now());
+          const now = Date.now();
+          this.model.recordVisibleRange(file, primary.start.line, primary.end.line, now);
+          if (this.aiTrackingEnabled && this.autoMarkReviewedOnScroll) {
+            if (this.model.markRangesReviewed(file, primary.start.line, primary.end.line, now)) {
+              this.onFilesChanged?.();
+            }
+          }
         }
       })
     );
 
     // 4. Window focus / blur
     this.disposables.push(
-      vscode.window.onDidChangeWindowState((state) => {
+      safeEvent(vscode.window.onDidChangeWindowState, 'onDidChangeWindowState')((state) => {
+        this.isWindowFocused = state.focused;
         const now = Date.now();
         if (state.focused) {
           const activeDoc = vscode.window.activeTextEditor?.document;
@@ -145,9 +175,12 @@ export class EditorTracker implements vscode.Disposable {
       })
     );
 
-    // 5. Document text edits (Keystrokes & modifications)
+    // 5. Track format-on-save window & document text edits
     this.disposables.push(
-      vscode.workspace.onDidChangeTextDocument((e) => {
+      safeEvent(vscode.workspace.onWillSaveTextDocument, 'onWillSaveTextDocument')((e) => {
+        this.savingUris.set(e.document.uri.toString(), Date.now());
+      }),
+      safeEvent(vscode.workspace.onDidChangeTextDocument, 'onDidChangeTextDocument')((e) => {
         if (this.model.isTrackingPaused()) return;
         if (e.contentChanges.length === 0) return; // Ignore dirty-flag notifications
 
@@ -167,14 +200,46 @@ export class EditorTracker implements vscode.Disposable {
           linesRemoved += oldLines;
         }
 
-        this.model.recordEdit(file, linesAdded, linesRemoved, now);
+        const aiEnabled = this.aiTrackingEnabled;
+
+        let origin: 'manual' | 'assisted' | 'agent' = 'manual';
+        let affectedRanges: Array<{ startLine: number; endLine: number }> = [];
+
+        if (aiEnabled) {
+          const uriKey = e.document.uri.toString();
+          const savedAt = this.savingUris.get(uriKey) ?? 0;
+          const isSaving = now - savedAt < 500;
+          const isActiveDocument = vscode.window.activeTextEditor?.document.uri.toString() === uriKey;
+          const msSinceGitMove = this.gitTracker
+            ? now - this.gitTracker.getLastGitMoveAt()
+            : Number.MAX_SAFE_INTEGER;
+
+          const classified = classifyEditOrigin({
+            isFocusedWindow: this.isWindowFocused,
+            isActiveDocument,
+            changeReason: e.reason,
+            isSaving,
+            msSinceGitMove,
+            contentChanges: e.contentChanges,
+          });
+          if (
+            classified.origin === 'agent' ||
+            classified.origin === 'assisted' ||
+            classified.origin === 'manual'
+          ) {
+            origin = classified.origin;
+            affectedRanges = classified.affectedRanges;
+          }
+        }
+
+        this.model.recordEdit(file, linesAdded, linesRemoved, now, origin, affectedRanges);
         this.symbolTracker?.onEdit(e.document, e.contentChanges, file);
       })
     );
 
     // 6. Document saved
     this.disposables.push(
-      vscode.workspace.onDidSaveTextDocument((doc) => {
+      safeEvent(vscode.workspace.onDidSaveTextDocument, 'onDidSaveTextDocument')((doc) => {
         if (this.model.isTrackingPaused()) return;
         const file = this.getRelativePath(doc.uri);
         if (!file) return;
@@ -187,7 +252,7 @@ export class EditorTracker implements vscode.Disposable {
 
     // 7. File renames
     this.disposables.push(
-      vscode.workspace.onDidRenameFiles((e) => {
+      safeEvent(vscode.workspace.onDidRenameFiles, 'onDidRenameFiles')((e) => {
         for (const { oldUri, newUri } of e.files) {
           const oldRel = vscode.workspace.asRelativePath(oldUri, false);
           const newRel = vscode.workspace.asRelativePath(newUri, false);
@@ -199,7 +264,7 @@ export class EditorTracker implements vscode.Disposable {
 
     // 8. File deletions
     this.disposables.push(
-      vscode.workspace.onDidDeleteFiles((e) => {
+      safeEvent(vscode.workspace.onDidDeleteFiles, 'onDidDeleteFiles')((e) => {
         for (const uri of e.files) {
           const rel = vscode.workspace.asRelativePath(uri, false);
           this.model.deleteFile(rel);
@@ -210,14 +275,14 @@ export class EditorTracker implements vscode.Disposable {
 
     // 9. Document closed -> clean up pending symbol timers
     this.disposables.push(
-      vscode.workspace.onDidCloseTextDocument((doc) => {
+      safeEvent(vscode.workspace.onDidCloseTextDocument, 'onDidCloseTextDocument')((doc) => {
         this.symbolTracker?.onDocumentClosed(doc.uri);
       })
     );
 
     // 9. Configuration changes
     this.disposables.push(
-      vscode.workspace.onDidChangeConfiguration((e) => {
+      safeEvent(vscode.workspace.onDidChangeConfiguration, 'onDidChangeConfiguration')((e) => {
         if (e.affectsConfiguration('devlogstudio')) {
           this.updateConfiguration();
         }
@@ -237,6 +302,10 @@ export class EditorTracker implements vscode.Disposable {
     });
 
     this.ignoreFilter.updatePatterns(ignorePatterns);
+
+    this.aiTrackingEnabled = config.get<boolean>('aiTracking.enabled', true);
+    this.autoMarkReviewedOnScroll = config.get<boolean>('aiTracking.autoMarkReviewedOnScroll', true);
+    this.gitTracker?.setRespectGitignore(config.get<boolean>('respectGitignore', true));
 
     const symbolsEnabled = config.get<boolean>('symbols.enabled', true);
     const symbolsDebounceMs = config.get<number>('symbols.debounceMs', 1500);
