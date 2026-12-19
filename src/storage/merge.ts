@@ -178,5 +178,41 @@ export function createMonthlySummary(
     linesRemoved,
     files: filesSummary,
     commits: commitsSet.size > 0 ? Array.from(commitsSet) : undefined,
+    days: dailyLogs.map((d) => d.date).sort(),
+  };
+}
+
+/**
+ * Combines two monthly summaries for the same month (retention runs that expire a month
+ * gradually, or history merged from another workspace). Commits and rolled-up days are
+ * de-duplicated; everything else is summed.
+ */
+export function combineMonthlySummaries(
+  a: MonthlySummary,
+  b: MonthlySummary,
+  workspaceId: string
+): MonthlySummary {
+  const files: MonthlySummary['files'] = {};
+  for (const src of [a.files || {}, b.files || {}]) {
+    for (const [p, s] of Object.entries(src)) {
+      const cur = files[p] || { activeMs: 0, editCount: 0 };
+      cur.activeMs += s.activeMs || 0;
+      cur.editCount += s.editCount || 0;
+      files[p] = cur;
+    }
+  }
+  const commits = new Set([...(a.commits || []), ...(b.commits || [])]);
+  const days = new Set([...(a.days || []), ...(b.days || [])]);
+  return {
+    schemaVersion: 1,
+    month: a.month,
+    workspaceId,
+    totalActiveMs: (a.totalActiveMs || 0) + (b.totalActiveMs || 0),
+    totalEdits: (a.totalEdits || 0) + (b.totalEdits || 0),
+    linesAdded: (a.linesAdded || 0) + (b.linesAdded || 0),
+    linesRemoved: (a.linesRemoved || 0) + (b.linesRemoved || 0),
+    files,
+    commits: commits.size > 0 ? Array.from(commits) : undefined,
+    days: days.size > 0 ? Array.from(days).sort() : undefined,
   };
 }

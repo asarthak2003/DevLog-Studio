@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a problem with DevLog Studio
+title: '[Bug]: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! If you opened this from **DevLog Studio: Report an Issue** in VS Code, the environment fields are already filled in.
+        DevLog Studio never sends anything by itself: only what you submit here is shared.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: false
+
+  - type: input
+    id: extension-version
+    attributes:
+      label: DevLog Studio version
+      placeholder: e.g. 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: vscode-version
+    attributes:
+      label: VS Code version
+      placeholder: e.g. 1.107.0 (Help > About)
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: e.g. Windows 11, macOS 15, Ubuntu 24.04
+
+  - type: input
+    id: remote
+    attributes:
+      label: Remote / WSL / Dev Container
+      placeholder: local, wsl, ssh-remote, dev-container…
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: 'In VS Code: View > Output, choose "DevLog Studio" in the list, and paste the relevant lines. Check them for anything private first.'
+      render: text
+    validations:
+      required: false

@@ -1,11 +1,19 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
 import { diffRepoState, formatBranchName, RepoSnapshot } from '../core/gitStateDiff';
 import { GitAPI, GitExtension, Repository } from '../types/git';
 import { logger } from '../util/logger';
 
 const STATE_DEBOUNCE_MS = 300;
+const IGNORE_CHECK_DEBOUNCE_MS = 500;
+const MAX_IGNORE_CACHE = 5000;
+
+/** Cache key for a path; case-insensitive on Windows and macOS default filesystems. */
+function ignoreKey(fsPath: string): string {
+  return process.platform === 'linux' ? fsPath : fsPath.toLowerCase();
+}
 
 export interface UncommittedTouchedFile {
   relativePath: string;
@@ -29,11 +37,23 @@ export class GitTracker implements vscode.Disposable {
   private readonly debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly disposables: vscode.Disposable[] = [];
   private lastGitMoveAt = 0;
+  private respectGitignore = true;
+  private readonly ignoreCache = new Map<string, boolean>();
+  private readonly pendingIgnoreChecks = new Map<string, vscode.Uri>();
+  private ignoreCheckTimer: NodeJS.Timeout | undefined;
+  private onIgnoredDiscovered?: (uri: vscode.Uri) => void;
 
   constructor(
     private readonly model: ActivityModel,
     private readonly onDidChangeGitState?: () => void
-  ) {}
+  ) {
+    // Editing any .gitignore can change answers, so forget cached results.
+    this.disposables.push(
+      safeEvent(vscode.workspace.onDidSaveTextDocument, 'onDidSaveTextDocument')((doc) => {
+        if (path.basename(doc.uri.fsPath) === '.gitignore') this.ignoreCache.clear();
+      })
+    );
+  }
 
   public async init(): Promise<void> {
     try {
@@ -61,7 +81,7 @@ export class GitTracker implements vscode.Disposable {
 
       if (api.state === 'uninitialized') {
         this.disposables.push(
-          api.onDidChangeState((state) => {
+          safeEvent(api.onDidChangeState, 'onDidChangeState')((state) => {
             if (state === 'initialized') {
               this.attachExistingRepositories();
             }
@@ -72,8 +92,8 @@ export class GitTracker implements vscode.Disposable {
       }
 
       this.disposables.push(
-        api.onDidOpenRepository((repo) => this.attachRepository(repo)),
-        api.onDidCloseRepository((repo) => this.detachRepository(repo))
+        safeEvent(api.onDidOpenRepository, 'onDidOpenRepository')((repo) => this.attachRepository(repo)),
+        safeEvent(api.onDidCloseRepository, 'onDidCloseRepository')((repo) => this.detachRepository(repo))
       );
     } catch (err) {
       logger.warn('GitTracker initialization failed; falling back to (no git)', err);
@@ -206,7 +226,7 @@ export class GitTracker implements vscode.Disposable {
     }
     this.onDidChangeGitState?.();
 
-    const sub = repo.state.onDidChange(() => {
+    const sub = safeEvent(repo.state.onDidChange, 'onDidChange')(() => {
       const existingTimer = this.debounceTimers.get(key);
       if (existingTimer) {
         clearTimeout(existingTimer);
@@ -300,7 +320,111 @@ export class GitTracker implements vscode.Disposable {
     this.onDidChangeGitState?.();
   }
 
+  // ---------------------------------------------------------------------------
+  // .gitignore awareness (devlogstudio.respectGitignore)
+  // ---------------------------------------------------------------------------
+
+  public setRespectGitignore(enabled: boolean): void {
+    if (this.respectGitignore === enabled) return;
+    this.respectGitignore = enabled;
+    this.ignoreCache.clear();
+  }
+
+  /** Called with each file URI that a background check finds to be git-ignored. */
+  public setOnIgnoredDiscovered(callback: (uri: vscode.Uri) => void): void {
+    this.onIgnoredDiscovered = callback;
+  }
+
+  /**
+   * Synchronous, cache-only answer, safe for hot event paths.
+   * Returns undefined when unknown and queues a batched background check.
+   */
+  public isGitIgnoredCached(uri: vscode.Uri): boolean | undefined {
+    if (!this.respectGitignore || !this.gitAvailable || uri.scheme !== 'file') return false;
+    const key = ignoreKey(uri.fsPath);
+    const cached = this.ignoreCache.get(key);
+    if (cached !== undefined) return cached;
+    this.pendingIgnoreChecks.set(key, uri);
+    if (!this.ignoreCheckTimer) {
+      this.ignoreCheckTimer = setTimeout(() => {
+        this.ignoreCheckTimer = undefined;
+        void this.flushIgnoreChecks();
+      }, IGNORE_CHECK_DEBOUNCE_MS);
+    }
+    return undefined;
+  }
+
+  /** Returns the subset of absolute paths that Git ignores (empty when disabled or Git is unavailable). */
+  public async filterGitIgnored(fsPaths: string[]): Promise<Set<string>> {
+    const ignored = new Set<string>();
+    if (!this.respectGitignore || !this.gitAvailable || !this.gitApi || fsPaths.length === 0) {
+      return ignored;
+    }
+
+    const unknown: string[] = [];
+    for (const p of fsPaths) {
+      const cached = this.ignoreCache.get(ignoreKey(p));
+      if (cached === true) ignored.add(p);
+      else if (cached === undefined) unknown.push(p);
+    }
+    if (unknown.length === 0) return ignored;
+
+    // Group by repository so each repo is asked once.
+    const byRepo = new Map<Repository, string[]>();
+    for (const p of unknown) {
+      const repo = this.gitApi.getRepository(vscode.Uri.file(p));
+      if (!repo || typeof repo.checkIgnore !== 'function') {
+        this.cacheIgnore(p, false);
+        continue;
+      }
+      const list = byRepo.get(repo) || [];
+      list.push(p);
+      byRepo.set(repo, list);
+    }
+
+    for (const [repo, paths] of byRepo) {
+      try {
+        const result = await repo.checkIgnore!(paths);
+        const resultKeys = new Set(Array.from(result, (r) => ignoreKey(r)));
+        for (const p of paths) {
+          const isIgnored = resultKeys.has(ignoreKey(p));
+          this.cacheIgnore(p, isIgnored);
+          if (isIgnored) ignored.add(p);
+        }
+      } catch (err) {
+        // Don't cache failures; treat as not ignored for now and retry later.
+        logger.debug('git checkIgnore failed', err);
+      }
+    }
+    return ignored;
+  }
+
+  private async flushIgnoreChecks(): Promise<void> {
+    const pending = Array.from(this.pendingIgnoreChecks.values());
+    this.pendingIgnoreChecks.clear();
+    if (pending.length === 0) return;
+    try {
+      const ignored = await this.filterGitIgnored(pending.map((u) => u.fsPath));
+      for (const uri of pending) {
+        if (ignored.has(uri.fsPath)) this.onIgnoredDiscovered?.(uri);
+      }
+    } catch (err) {
+      logger.warn('Background .gitignore check failed', err);
+    }
+  }
+
+  private cacheIgnore(fsPath: string, ignored: boolean): void {
+    if (this.ignoreCache.size >= MAX_IGNORE_CACHE) {
+      this.ignoreCache.clear(); // simple bound; entries are cheap to recompute
+    }
+    this.ignoreCache.set(ignoreKey(fsPath), ignored);
+  }
+
   public dispose(): void {
+    if (this.ignoreCheckTimer) {
+      clearTimeout(this.ignoreCheckTimer);
+      this.ignoreCheckTimer = undefined;
+    }
     for (const timer of this.debounceTimers.values()) {
       clearTimeout(timer);
     }

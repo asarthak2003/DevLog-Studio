@@ -39,6 +39,8 @@ export interface Repository {
   readonly rootUri: vscode.Uri;
   readonly state: RepositoryState;
   getCommit(ref: string): Promise<Commit>;
+  /** Returns the subset of fsPaths that .gitignore excludes. Missing on very old Git extensions. */
+  checkIgnore?(paths: string[]): Promise<Set<string>>;
 }
 
 export interface GitAPI {

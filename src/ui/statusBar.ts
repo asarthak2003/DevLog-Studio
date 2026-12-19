@@ -15,6 +15,7 @@ export class StatusBarController implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private readonly timer: NodeJS.Timeout;
   private lastUpdatedAt = 0;
+  private lastPausedContext: boolean | undefined;
 
   constructor(
     private readonly activityModel: ActivityModel,
@@ -38,6 +39,11 @@ export class StatusBarController implements vscode.Disposable {
     this.lastUpdatedAt = now;
 
     const paused = this.activityModel.isTrackingPaused();
+    if (paused !== this.lastPausedContext) {
+      // Drives which Pause/Resume icon the Timeline title bar shows.
+      this.lastPausedContext = paused;
+      void vscode.commands.executeCommand('setContext', 'devlogstudio.paused', paused);
+    }
     const snapshot = this.activityModel.getSnapshot();
     const activeMs = getDayActiveMs(snapshot);
     const filesCount = Object.keys(snapshot.files).length;

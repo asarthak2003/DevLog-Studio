@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { registerSafeCommand, safeEvent } from './util/safe';
 import { registerDataCommands } from './commands/dataCommands';
 import { registerNoteCommands } from './commands/noteCommands';
 import { ActivityModel } from './core/activityModel';
@@ -7,9 +8,15 @@ import { HeartbeatTracker } from './core/heartbeat';
 import { IgnoreFilter } from './core/ignore';
 import { AnySymbolLike, findSymbolLineByPath } from './core/symbolResolver';
 import { DayLog, WorkspaceInfo } from './core/types';
+import { reportIssue } from './features/feedback';
 import { isWorkspaceIgnored } from './features/privacy';
 import { maybePromptResumeOnStartup, runResumeLastSession } from './features/resume';
 import { runGenerateStandup } from './features/standup';
+import { runSearchHistory } from './features/history';
+import { runSummarizeBranch } from './features/branchSummary';
+import { runWeeklyReport } from './features/weeklyReport';
+import { maybeShowWelcome } from './features/welcome';
+import { checkForMovedWorkspace, runMergeWorkspaceHistory } from './features/workspaceMerge';
 import { runRetentionJob } from './storage/retention';
 import { Store } from './storage/store';
 import { DebugTaskTracker } from './tracking/debugTaskTracker';
@@ -76,6 +83,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   store = new Store(context.globalStorageUri, vscode.env.sessionId, customStoragePath);
   context.subscriptions.push(store);
   await store.init(workspaceInfo);
+  // First install: open Get Started once (runs before any of today's data is written).
+  maybeShowWelcome(context, store).catch((err) => logger.warn('Welcome check error', err));
 
   // 5. Initialize in-memory activity model and restore today's data + carried-over open notes
   activityModel = new ActivityModel(workspaceId);
@@ -224,8 +233,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       folderPath,
       markDirty: () => store?.markDirty(),
     }),
-    vscode.commands.registerCommand('devlogstudio.showLog', () => logger.show()),
-    vscode.commands.registerCommand('devlogstudio.togglePause', () => {
+    registerSafeCommand('devlogstudio.showLog', () => logger.show()),
+    registerSafeCommand('devlogstudio.reportIssue', async () => {
+      await reportIssue(context);
+    }),
+    registerSafeCommand('devlogstudio.togglePause', () => {
       if (!activityModel) return;
       const isPaused = activityModel.setPaused(!activityModel.isTrackingPaused());
       timelineProvider.updateViewHeader();
@@ -234,31 +246,53 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       logger.info(`DevLog Studio: ${message}`);
       vscode.window.showInformationMessage(`DevLog Studio: ${message}`);
     }),
-    vscode.commands.registerCommand('devlogstudio.dumpModel', () => {
+    // Title-bar twin of togglePause, shown with a play icon while tracking is paused.
+    registerSafeCommand('devlogstudio.resumeTracking', () =>
+      vscode.commands.executeCommand('devlogstudio.togglePause')
+    ),
+    registerSafeCommand('devlogstudio.dumpModel', () => {
       if (!activityModel) return;
       logger.info('\n' + activityModel.formatDump(minTouchSeconds));
       logger.show();
     }),
-    vscode.commands.registerCommand('devlogstudio.openTimeline', async () => {
+    registerSafeCommand('devlogstudio.openTimeline', async () => {
       await vscode.commands.executeCommand('workbench.view.extension.devlogstudio');
     }),
-    vscode.commands.registerCommand('devlogstudio.generateStandup', async () => {
+    registerSafeCommand('devlogstudio.generateStandup', async () => {
       if (!store || !activityModel) return;
       await runGenerateStandup(context, store, activityModel, workspaceId, workspaceName, gitTracker);
     }),
-    vscode.commands.registerCommand('devlogstudio.resumeLastSession', async () => {
+    registerSafeCommand('devlogstudio.searchHistory', async () => {
+      if (!store || !activityModel) return;
+      await runSearchHistory(store, activityModel, workspaceId, folderPath);
+    }),
+    registerSafeCommand('devlogstudio.summarizeBranch', async (branchArg?: unknown) => {
+      if (!store || !activityModel) return;
+      await runSummarizeBranch(store, activityModel, workspaceId, workspaceName, gitTracker, branchArg);
+    }),
+    registerSafeCommand('devlogstudio.weeklyReport', async () => {
+      if (!store || !activityModel) return;
+      await runWeeklyReport(store, activityModel, workspaceId, workspaceName);
+    }),
+    registerSafeCommand('devlogstudio.mergeWorkspaceHistory', async () => {
+      if (!store) return;
+      await runMergeWorkspaceHistory(store, { id: workspaceId, name: workspaceName }, () =>
+        timelineProvider.refreshNow()
+      );
+    }),
+    registerSafeCommand('devlogstudio.resumeLastSession', async () => {
       if (!store || !activityModel) return;
       await runResumeLastSession(store, activityModel, gitTracker, workspaceId, folderPath);
     }),
-    vscode.commands.registerCommand('devlogstudio.refreshTimeline', () => timelineProvider.refreshNow()),
-    vscode.commands.registerCommand('devlogstudio.toggleShowAllProjects', async () => {
+    registerSafeCommand('devlogstudio.refreshTimeline', () => timelineProvider.refreshNow()),
+    registerSafeCommand('devlogstudio.toggleShowAllProjects', async () => {
       const next = !timelineProvider.isShowingAllProjects();
       timelineProvider.setShowAllProjects(next);
       await vscode.workspace
         .getConfiguration('devlogstudio')
         .update('showAllProjects', next, vscode.ConfigurationTarget.Global);
     }),
-    vscode.commands.registerCommand('devlogstudio.toggleShowAllUncommitted', async () => {
+    registerSafeCommand('devlogstudio.toggleShowAllUncommitted', async () => {
       const next = !uncommittedProvider.isShowingAll();
       uncommittedProvider.setShowAll(next);
       await vscode.workspace
@@ -268,22 +302,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         `DevLog Studio: Uncommitted Work showing ${next ? 'all uncommitted files' : 'touched files only'}.`
       );
     }),
-    vscode.commands.registerCommand('devlogstudio.copyRelativePath', async (node?: FileNode) => {
+    registerSafeCommand('devlogstudio.copyRelativePath', async (node?: FileNode) => {
       if (!node || node.kind !== 'file') return;
       await vscode.env.clipboard.writeText(node.relativePath);
       vscode.window.showInformationMessage(`Copied: ${node.relativePath}`);
     }),
-    vscode.commands.registerCommand('devlogstudio.revealInExplorer', async (node?: FileNode) => {
+    registerSafeCommand('devlogstudio.revealInExplorer', async (node?: FileNode) => {
       if (!node || node.kind !== 'file' || !node.folderPath) return;
       const uri = vscode.Uri.file(path.join(node.folderPath, node.relativePath));
       await vscode.commands.executeCommand('revealInExplorer', uri);
     }),
-    vscode.commands.registerCommand('devlogstudio.openDeletedFileNotice', (relativePath?: string) => {
+    registerSafeCommand('devlogstudio.openDeletedFileNotice', (relativePath?: string) => {
       vscode.window.showInformationMessage(
         `DevLog Studio: "${relativePath || 'This file'}" no longer exists on disk.`
       );
     }),
-    vscode.commands.registerCommand(
+    registerSafeCommand(
       'devlogstudio.openSymbol',
       async (uri?: vscode.Uri, symbolPath?: string, fallbackLine = 0) => {
         if (!uri) return;
@@ -313,11 +347,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
       }
     ),
-    vscode.commands.registerCommand('devlogstudio.ignoreFile', async (node?: FileNode) => {
+    registerSafeCommand('devlogstudio.ignoreFile', async (node?: FileNode) => {
       if (!node || node.kind !== 'file') return;
       await addIgnorePattern(node.relativePath.replace(/\\/g, '/'), ignoreFilter, timelineProvider);
     }),
-    vscode.commands.registerCommand('devlogstudio.ignoreFolder', async (node?: FileNode) => {
+    registerSafeCommand('devlogstudio.ignoreFolder', async (node?: FileNode) => {
       if (!node || node.kind !== 'file') return;
       const dir = path.posix.dirname(node.relativePath.replace(/\\/g, '/'));
       if (!dir || dir === '.') {
@@ -326,7 +360,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       await addIgnorePattern(`${dir}/**`, ignoreFilter, timelineProvider);
     }),
-    vscode.workspace.onDidChangeConfiguration((e) => {
+    safeEvent(vscode.workspace.onDidChangeConfiguration, 'onDidChangeConfiguration')((e) => {
       const updated = vscode.workspace.getConfiguration('devlogstudio');
       if (e.affectsConfiguration('devlogstudio.ignore')) {
         ignoreFilter.updatePatterns(updated.get<string[]>('ignore', []));
@@ -360,15 +394,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // 10. Low-priority compression, retention & optional startup resume prompt
   setTimeout(() => {
     if (store) {
-      store
+      const activeStore = store;
+      const compression = activeStore
         .compressClosedDays(workspaceId, compressAfterDays, minTouchSeconds)
         .then((count) => {
           if (count > 0) logger.info(`Compressed ${count} closed daily log(s) to .json.gz`);
         })
         .catch((err) => logger.warn('Compression task error', err));
-      runRetentionJob(store, workspaceId, retentionDays).catch((err) =>
+      const retention = runRetentionJob(activeStore, workspaceId, retentionDays).catch((err) =>
         logger.warn('Retention task error', err)
       );
+      // Runs after compression/retention so it never rewrites a file those jobs just moved or deleted.
+      void Promise.all([compression, retention])
+        .then(() => activeStore.scrubLegacyNoteAnchors())
+        .then((count) => {
+          if (count > 0) logger.info(`Removed stored code text from notes in ${count} past day file(s)`);
+        })
+        .catch((err) => logger.warn('Note anchor cleanup error', err));
+      checkForMovedWorkspace(context, activeStore, { id: workspaceId, name: workspaceName }, () =>
+        timelineProvider.refreshNow()
+      ).catch((err) => logger.warn('Moved-folder check error', err));
       if (activityModel) {
         maybePromptResumeOnStartup(context, store, activityModel, gitTracker, workspaceId, folderPath).catch(
           (err) => logger.warn('Startup resume prompt error', err)

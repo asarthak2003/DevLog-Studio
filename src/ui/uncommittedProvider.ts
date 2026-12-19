@@ -62,13 +62,16 @@ export class UncommittedProvider implements vscode.TreeDataProvider<UncommittedN
     item.id = `uncommitted-file:${element.file.relativePath}`;
     item.resourceUri = element.file.uri;
     item.iconPath = vscode.ThemeIcon.File;
+    const where = element.file.repoName || element.file.branch;
     if (element.file.lastTouch > 0) {
       const agoMs = Math.max(0, Date.now() - element.file.lastTouch);
-      item.description = `${formatDuration(agoMs)} ago`;
+      item.description = `you edited ${formatDuration(agoMs)} ago`;
+      item.tooltip = `${element.file.relativePath} (${where})\nLast touched by you ${formatDuration(agoMs)} ago`;
     } else {
-      item.description = 'uncommitted';
+      // Changed in Git, but with no tracked activity today.
+      item.description = 'not touched today';
+      item.tooltip = `${element.file.relativePath} (${where})\nChanged in Git, but not touched during today's tracked activity`;
     }
-    item.tooltip = `${element.file.relativePath} (${element.file.repoName || element.file.branch})`;
     item.command = {
       command: 'git.openChange',
       title: 'Open Changes',

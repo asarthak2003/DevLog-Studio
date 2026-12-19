@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
 import { formatCommitSubjectWithPR } from '../core/gitStateDiff';
 import { formatSymbolDisplayLabel } from '../core/symbolResolver';
@@ -43,10 +44,13 @@ export function sortSessionFiles(
   log: DayLog
 ): Array<{ relativePath: string; stats: FileStats }> {
   const items: Array<{ relativePath: string; stats: FileStats }> = [];
+  const seen = new Set<string>();
   if (session.files && session.files.length > 0) {
     for (const relativePath of session.files) {
+      if (seen.has(relativePath)) continue;
       const stats = log.files[relativePath];
       if (stats) {
+        seen.add(relativePath);
         items.push({ relativePath, stats });
       }
     }
@@ -84,7 +88,7 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
     this.treeView = treeView;
     this.updateViewHeader();
 
-    return treeView.onDidChangeVisibility((e) => {
+    return safeEvent(treeView.onDidChangeVisibility, 'onDidChangeVisibility')((e) => {
       if (e.visible && this.pendingRefresh) {
         this.pendingRefresh = false;
         this.fireRefresh();
@@ -600,7 +604,17 @@ export class TimelineProvider implements vscode.TreeDataProvider<TimelineNode>, 
     }
 
     if (element.kind === 'session') {
-      const sorted = sortSessionFiles(element.session, element.log);
+      let sorted = sortSessionFiles(element.session, element.log);
+      // Hide git-ignored files (e.g. local notes folders) recorded on earlier days too.
+      if (this.gitTracker && element.folderPath && sorted.length > 0) {
+        const folder = element.folderPath;
+        const ignored = await this.gitTracker.filterGitIgnored(
+          sorted.map((f) => path.join(folder, f.relativePath))
+        );
+        if (ignored.size > 0) {
+          sorted = sorted.filter((f) => !ignored.has(path.join(folder, f.relativePath)));
+        }
+      }
       const visible = sorted.slice(0, MAX_FILES_PER_SESSION);
       const nodes: TimelineNode[] = await Promise.all(
         visible.map<Promise<FileNode>>(async ({ relativePath, stats }) => {

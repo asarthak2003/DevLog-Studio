@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
 import { classifyCommand } from '../core/classify';
 import { DEFAULT_EXCLUDED_COMMANDS, redactCommand, TerminalTrackingMode } from '../core/redact';
@@ -44,7 +45,7 @@ export class TerminalTracker implements vscode.Disposable {
 
   private registerListeners(): void {
     this.disposables.push(
-      vscode.window.onDidStartTerminalShellExecution((e) => {
+      safeEvent(vscode.window.onDidStartTerminalShellExecution, 'onDidStartTerminalShellExecution')((e) => {
         if (this.model.isTrackingPaused()) return;
         const { mode } = this.getConfig();
         if (mode === 'off') return;
@@ -63,7 +64,7 @@ export class TerminalTracker implements vscode.Disposable {
         });
       }),
 
-      vscode.window.onDidEndTerminalShellExecution((e) => {
+      safeEvent(vscode.window.onDidEndTerminalShellExecution, 'onDidEndTerminalShellExecution')((e) => {
         const entry = this.pending.get(e.execution);
         this.pending.delete(e.execution);
         if (!entry || this.model.isTrackingPaused()) return;
@@ -103,7 +104,7 @@ export class TerminalTracker implements vscode.Disposable {
         this.onEventRecorded?.();
       }),
 
-      vscode.window.onDidOpenTerminal(() => {
+      safeEvent(vscode.window.onDidOpenTerminal, 'onDidOpenTerminal')(() => {
         this.maybePromptConsent().catch((err) => logger.warn('Terminal consent prompt error', err));
       })
     );

@@ -2,6 +2,16 @@ import { getLocalDateString } from '../util/time';
 import { LineRange, mergeLineRanges, subtractLineRange } from './editOrigin';
 import { DayLog, FileStats, Session, TimelineEvent, UserNote } from './types';
 
+/** Per-day caps for noisy event types. Types not listed (commit, push, branchSwitch) are never capped. */
+export const EVENT_CAPS: Partial<Record<TimelineEvent['type'], number>> = {
+  terminal: 300,
+  task: 100,
+  debug: 100,
+};
+
+/** Maximum distinct symbols remembered per file; least-edited ones are evicted first. */
+export const MAX_SYMBOLS_PER_FILE = 200;
+
 export class ActivityModel {
   private files: Map<string, FileStats> = new Map();
   private sessions: Session[] = [];
@@ -13,6 +23,7 @@ export class ActivityModel {
   private lastBranchByRepo: Map<string, string> = new Map();
   private isPaused = false;
   private dirty = false;
+  private droppedEvents = 0;
   private workspaceId: string;
   private dateString: string;
 
@@ -134,13 +145,27 @@ export class ActivityModel {
       }
     }
 
-    // Cap events per day to prevent memory/disk bloat from watcher loops
-    if (this.events.length >= 500) {
-      return;
+    // Cap noisy event types per day (watcher loops, task spam) without ever dropping
+    // commits, pushes or branch switches, which standups depend on.
+    const cap = EVENT_CAPS[event.type];
+    if (cap !== undefined) {
+      let count = 0;
+      for (const e of this.events) {
+        if (e.type === event.type) count++;
+      }
+      if (count >= cap) {
+        this.droppedEvents++;
+        return;
+      }
     }
 
     this.events.push(event);
     this.dirty = true;
+  }
+
+  /** Number of noisy events dropped today because their per-type cap was reached. */
+  public getDroppedEventCount(): number {
+    return this.droppedEvents;
   }
 
   public getEvents(): TimelineEvent[] {
@@ -312,6 +337,19 @@ export class ActivityModel {
     }
     const existing = stats.symbols[symbolPath];
     if (!existing) {
+      const keys = Object.keys(stats.symbols);
+      if (keys.length >= MAX_SYMBOLS_PER_FILE) {
+        // Evict the least-edited (then oldest) symbol so per-file memory stays bounded.
+        let victim = keys[0];
+        for (const k of keys) {
+          const a = stats.symbols[k];
+          const v = stats.symbols[victim];
+          if (a.edits < v.edits || (a.edits === v.edits && a.lastTouch < v.lastTouch)) {
+            victim = k;
+          }
+        }
+        delete stats.symbols[victim];
+      }
       stats.symbols[symbolPath] = {
         kind,
         edits: count,
@@ -351,7 +389,7 @@ export class ActivityModel {
     }
     for (const session of this.sessions) {
       if (session.files && session.files.includes(oldPath)) {
-        session.files = session.files.map((f) => (f === oldPath ? newPath : f));
+        session.files = Array.from(new Set(session.files.map((f) => (f === oldPath ? newPath : f))));
         this.dirty = true;
       }
     }
@@ -452,6 +490,7 @@ export class ActivityModel {
     this.events = [];
     this.notes = [];
     this.currentSession = null;
+    this.droppedEvents = 0;
     this.dirty = false;
   }
 
@@ -474,6 +513,7 @@ export class ActivityModel {
       this.files.clear();
       this.sessions = [];
       this.events = [];
+      this.droppedEvents = 0;
       // Carry forward unfinished notes into the new day so next steps stay visible
       this.notes = this.notes.filter((n) => !n.done).map((n) => ({ ...n }));
       this.currentSession = null;

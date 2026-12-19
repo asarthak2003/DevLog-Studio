@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
 import { classifyCommand } from '../core/classify';
 
@@ -33,7 +34,7 @@ export class DebugTaskTracker implements vscode.Disposable {
 
   private registerListeners(): void {
     this.disposables.push(
-      vscode.debug.onDidStartDebugSession((session) => {
+      safeEvent(vscode.debug.onDidStartDebugSession, 'onDidStartDebugSession')((session) => {
         if (this.model.isTrackingPaused()) return;
         this.activeDebug.set(session, {
           startTime: Date.now(),
@@ -43,7 +44,7 @@ export class DebugTaskTracker implements vscode.Disposable {
         });
       }),
 
-      vscode.debug.onDidTerminateDebugSession((session) => {
+      safeEvent(vscode.debug.onDidTerminateDebugSession, 'onDidTerminateDebugSession')((session) => {
         const entry = this.activeDebug.get(session);
         this.activeDebug.delete(session);
         if (!entry || this.model.isTrackingPaused()) return;
@@ -61,7 +62,7 @@ export class DebugTaskTracker implements vscode.Disposable {
         this.onEventRecorded?.();
       }),
 
-      vscode.tasks.onDidStartTask((e) => {
+      safeEvent(vscode.tasks.onDidStartTask, 'onDidStartTask')((e) => {
         if (this.model.isTrackingPaused()) return;
         this.activeTasks.set(e.execution, {
           startTime: Date.now(),
@@ -70,14 +71,14 @@ export class DebugTaskTracker implements vscode.Disposable {
         });
       }),
 
-      vscode.tasks.onDidEndTaskProcess((e) => {
+      safeEvent(vscode.tasks.onDidEndTaskProcess, 'onDidEndTaskProcess')((e) => {
         const entry = this.activeTasks.get(e.execution);
         if (entry) {
           entry.exitCode = e.exitCode;
         }
       }),
 
-      vscode.tasks.onDidEndTask((e) => {
+      safeEvent(vscode.tasks.onDidEndTask, 'onDidEndTask')((e) => {
         const entry = this.activeTasks.get(e.execution);
         this.activeTasks.delete(e.execution);
         if (!entry || this.model.isTrackingPaused()) return;

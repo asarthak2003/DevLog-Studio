@@ -51,7 +51,7 @@ export async function showWhatDoesDevLogStore(
     `- **File Metrics:** relative path, \`activeMs\`, \`editCount\`, \`linesAdded\`, \`linesRemoved\`, \`firstTouch\`, \`lastTouch\`, \`lastCursor\` (line/col), \`lastVisibleRange\``,
     `- **Symbols (when enabled):** symbol name path (e.g. \`TokenStore.refresh\`), \`kind\`, \`edits\`, \`lastTouch\`, \`lastKnownLine\``,
     `- **Events:** Git \`commit\` (short hash + first-line subject) / \`push\` / \`branchSwitch\`, \`debug\` session duration, \`task\` name/exit code, and redacted \`terminal\` commands (only if opted in)`,
-    `- **Notes:** note text, line number, \`kind\` (\`note\` / \`next\`), \`done\`, and optional trimmed \`anchorText\` (max 80 chars)`,
+    `- **Notes:** note text, line number, \`kind\` (\`note\` / \`next\`), \`done\`, and an optional \`anchorHash\` (a one-way SHA-256 fingerprint of the anchored line; the code itself is never stored)`,
     ``,
     `## 3. Active Privacy Settings`,
     `- \`devlogstudio.terminal.mode\`: \`${terminalMode}\` *(off by default)*`,

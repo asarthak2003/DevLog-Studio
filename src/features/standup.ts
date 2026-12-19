@@ -4,6 +4,7 @@ import { buildStandupText, ProjectDayLogs, StandupFormat } from '../core/standup
 import { DayLog } from '../core/types';
 import { Store } from '../storage/store';
 import { GitTracker } from '../tracking/gitTracker';
+import { findTemplatePreset, STANDUP_TEMPLATE_PRESETS } from '../core/standupTemplates';
 import { getLocalDateString } from '../util/time';
 
 const LAST_FORMAT_KEY = 'devlogstudio.lastStandupFormat';
@@ -45,21 +46,36 @@ export async function runGenerateStandup(
   // 2. Pick output format (remember last choice)
   const config = vscode.workspace.getConfiguration('devlogstudio');
   const defaultFmt = config.get<StandupFormat>('standup.defaultFormat', 'markdown');
-  const lastFmt = context.globalState.get<StandupFormat>(LAST_FORMAT_KEY, defaultFmt);
-
-  const formatOptions: Array<{ label: string; description: string; format: StandupFormat }> = [
+  // Formats plus the template gallery. The last choice (format or preset id) is listed first.
+  const lastChoice = context.globalState.get<string>(LAST_FORMAT_KEY, defaultFmt);
+  type FormatItem = vscode.QuickPickItem & { format?: StandupFormat; presetId?: string };
+  const baseFormats: FormatItem[] = [
     { label: 'Markdown', description: 'Headings & bullet points', format: 'markdown' },
     { label: 'Plain Text', description: 'Clean text without markup', format: 'plain' },
     { label: 'Slack', description: '*Bold* & • bullets for Slack', format: 'slack' },
   ];
-  formatOptions.sort((a, b) => (a.format === lastFmt ? -1 : b.format === lastFmt ? 1 : 0));
+  const presets: FormatItem[] = STANDUP_TEMPLATE_PRESETS.map((p) => ({
+    label: `$(layout) ${p.name}`,
+    description: p.description,
+    presetId: p.id,
+  }));
+  const lastItem = [...baseFormats, ...presets].find((i) => (i.presetId ?? i.format) === lastChoice);
+  const formatOptions: FormatItem[] = [
+    ...(lastItem ? [{ ...lastItem, description: `${lastItem.description} (last used)` }] : []),
+    ...baseFormats.filter((i) => i !== lastItem),
+    { label: 'Templates', kind: vscode.QuickPickItemKind.Separator },
+    ...presets.filter((i) => i !== lastItem),
+  ];
 
   const formatPick = await vscode.window.showQuickPick(formatOptions, {
-    placeHolder: 'Select standup output format',
+    placeHolder: 'Select a standup format or template',
   });
   if (!formatPick) return;
 
-  await context.globalState.update(LAST_FORMAT_KEY, formatPick.format);
+  await context.globalState.update(LAST_FORMAT_KEY, formatPick.presetId ?? formatPick.format);
+  const preset = findTemplatePreset(formatPick.presetId);
+  const chosenFormat: StandupFormat =
+    formatPick.format ?? (preset?.language === 'markdown' ? 'markdown' : 'plain');
 
   // 3. Load logs (with progress if > 7 days)
   const loadProjects = async (): Promise<ProjectDayLogs[]> => {
@@ -108,14 +124,14 @@ export async function runGenerateStandup(
   // 4. Build & render
   const minTouchSeconds = config.get<number>('minTouchSeconds', 5);
   const maxFiles = config.get<number>('standup.maxFiles', 8);
-  const template = config.get<string>('standup.template', '');
+  const template = preset ? preset.template : config.get<string>('standup.template', '');
   const includeNotes = config.get<boolean>('notes.includeInStandup', false);
 
   const output = buildStandupText(projects, {
     dateLabel: range.label,
     minTouchSeconds,
     maxFiles,
-    format: formatPick.format,
+    format: chosenFormat,
     template,
     includeNotes,
   });
@@ -131,7 +147,7 @@ export async function runGenerateStandup(
   await vscode.env.clipboard.writeText(output);
   const doc = await vscode.workspace.openTextDocument({
     content: output,
-    language: formatPick.format === 'markdown' ? 'markdown' : 'plaintext',
+    language: chosenFormat === 'markdown' ? 'markdown' : 'plaintext',
   });
   await vscode.window.showTextDocument(doc, { preview: false });
 

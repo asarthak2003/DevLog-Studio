@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ActivityModel } from '../core/activityModel';
+import { hashAnchorLine } from '../core/noteAnchor';
 import { UserNote } from '../core/types';
 import { GitTracker } from '../tracking/gitTracker';
 
@@ -45,9 +46,9 @@ export async function addNoteAtCursor(
     .getConfiguration('devlogstudio')
     .get<boolean>('notes.storeAnchorText', true);
 
-  const anchorText = storeAnchorText
-    ? editor.document.lineAt(line).text.trim().slice(0, 80)
-    : '';
+  // Only a one-way hash of the line is stored, never the code text.
+  const lineText = editor.document.lineAt(line).text.trim();
+  const anchorHash = storeAnchorText && lineText ? hashAnchorLine(lineText) : undefined;
 
   const relativePath = vscode.workspace.asRelativePath(editor.document.uri, false);
   const branch = gitTracker ? gitTracker.getRepoForUri(editor.document.uri).branch : model.getCurrentBranch();
@@ -57,7 +58,8 @@ export async function addNoteAtCursor(
     createdAt: Date.now(),
     file: relativePath,
     line,
-    anchorText,
+    anchorText: '',
+    anchorHash,
     text,
     kind,
     done: false,

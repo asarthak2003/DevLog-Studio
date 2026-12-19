@@ -1,4 +1,5 @@
-import { DayLog } from '../core/types';
+import { upgradeNoteAnchor } from '../core/noteAnchor';
+import { DayLog, UserNote } from '../core/types';
 import { getLocalDateString } from '../util/time';
 import { CURRENT_SCHEMA_VERSION } from './schema';
 
@@ -39,6 +40,19 @@ export function migrateDayLog(raw: unknown): DayLog {
     sessions: Array.isArray(data.sessions) ? data.sessions : [],
     files: typeof data.files === 'object' && data.files !== null ? (data.files as DayLog['files']) : {},
     events: Array.isArray(data.events) ? data.events : [],
-    notes: Array.isArray(data.notes) ? data.notes : undefined,
+    notes: Array.isArray(data.notes) ? upgradeNotes(data.notes as UserNote[]) : undefined,
   };
+}
+
+/**
+ * Privacy upgrade: notes saved before v1.0 kept up to 80 chars of the code line as `anchorText`.
+ * Replace that text with a one-way hash on every load, so the next save removes the code from disk.
+ */
+function upgradeNotes(notes: UserNote[]): UserNote[] {
+  return notes.map((n) => {
+    if (!n || typeof n !== 'object') return n;
+    const copy = { ...n };
+    upgradeNoteAnchor(copy);
+    return copy;
+  });
 }

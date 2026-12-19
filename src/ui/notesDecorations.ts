@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { safeEvent } from '../util/safe';
 import { ActivityModel } from '../core/activityModel';
 import { reanchorNote, shiftNoteLines } from '../core/noteAnchor';
 import { UserNote } from '../core/types';
@@ -48,13 +49,13 @@ export class NotesDecorations implements vscode.Disposable {
 
   private registerListeners(): void {
     this.disposables.push(
-      vscode.window.onDidChangeVisibleTextEditors(() => {
+      safeEvent(vscode.window.onDidChangeVisibleTextEditors, 'onDidChangeVisibleTextEditors')(() => {
         this.refreshAllVisibleEditors();
       }),
-      vscode.workspace.onDidOpenTextDocument((doc) => {
+      safeEvent(vscode.workspace.onDidOpenTextDocument, 'onDidOpenTextDocument')((doc) => {
         this.reanchorDocumentNotes(doc);
       }),
-      vscode.workspace.onDidChangeTextDocument((e) => {
+      safeEvent(vscode.workspace.onDidChangeTextDocument, 'onDidChangeTextDocument')((e) => {
         if (e.document.uri.scheme !== 'file' || e.contentChanges.length === 0) return;
         const rel = vscode.workspace.asRelativePath(e.document.uri, false);
         const notes = this.model.getNotes();

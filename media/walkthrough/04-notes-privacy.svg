@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" width="400" height="260"><rect x="4" y="4" width="392" height="252" rx="24" fill="#FFF4CC"/>
+<!-- editor -->
+<rect x="42" y="36" width="230" height="180" rx="12" fill="#1F2A44"/>
+<rect x="36" y="30" width="230" height="180" rx="12" fill="#FFFDF7" stroke="#1F2A44" stroke-width="4"/>
+<line x1="72" y1="32" x2="72" y2="208" stroke="#E9E2CF" stroke-width="3"/>
+<g fill="#C9D3E6"><rect x="86" y="54" width="90" height="9" rx="4.5"/><rect x="100" y="78" width="120" height="9" rx="4.5"/>
+<rect x="100" y="126" width="80" height="9" rx="4.5"/><rect x="86" y="150" width="40" height="9" rx="4.5"/><rect x="86" y="174" width="110" height="9" rx="4.5"/></g>
+<rect x="76" y="96" width="186" height="20" rx="4" fill="#FFF0C2"/>
+<rect x="100" y="102" width="100" height="9" rx="4.5" fill="#4D7CFE"/>
+<!-- gutter bookmark -->
+<path d="M48 96 h16 v22 l-8 -6 l-8 6 z" fill="#FF6B5B" stroke="#1F2A44" stroke-width="3" stroke-linejoin="round"/>
+<!-- sticky note -->
+<g transform="rotate(4 300 110)">
+<rect x="236" y="66" width="122" height="92" rx="8" fill="#1F2A44" transform="translate(5 5)"/>
+<rect x="236" y="66" width="122" height="92" rx="8" fill="#FFD449" stroke="#1F2A44" stroke-width="4"/>
+<text x="250" y="94" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#1F2A44">! Next step</text>
+<rect x="250" y="108" width="90" height="8" rx="4" fill="#1F2A44" opacity=".75"/><rect x="250" y="126" width="62" height="8" rx="4" fill="#1F2A44" opacity=".75"/>
+</g>
+<!-- shield -->
+<path d="M322 178 l28 -10 l28 10 v18 c0 18 -12 30 -28 36 c-16 -6 -28 -18 -28 -36 z" fill="#2EC4B6" stroke="#1F2A44" stroke-width="4" stroke-linejoin="round"/>
+<path d="M338 198 l8 8 l14 -15" fill="none" stroke="#FFFDF7" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

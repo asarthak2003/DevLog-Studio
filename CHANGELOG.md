@@ -4,10 +4,29 @@ Record of changes, enhancements, and milestones across versions of DevLog Studio
 
 ---
 
-## [Unreleased]
+## [1.0.0] - 2026-12-19
 
-### Planned
-- **Phase 10:** Comprehensive integration testing, performance profiling, 128×128 PNG icon, walkthrough, and dual distribution to VS Code Marketplace and Open VSX.
+### Added
+- **When Did I Last Touch…?**: search recorded files, functions, branches and notes by when you last worked on them.
+- **Weekly Report** and **Summarize Branch** (paste-ready pull-request summary), in the Timeline `…` menu.
+- **CSV and Markdown timesheets** in Export Data…, per day or per branch, with optional rounding.
+- **Standup templates**: Daily Scrum, Slack one-liner, Jira/Tempo worklog, Manager update, Detailed log; new `{nextSteps}` and `{uncommitted}` placeholders.
+- **Bring History from a Moved Folder**: offered automatically when a project folder was moved or renamed.
+- **Privacy & Data…** and **Developer Tools…** menus (`devlogstudio.developerMode`).
+- `devlogstudio.respectGitignore` (default on): git-ignored files are not tracked or shown.
+- Get Started walkthrough with illustrations, opened once on first install.
+- **Report a Bug or Request a Feature…** with GitHub issue forms; bug reports prefill versions.
+- New icon, contributor guide (`CONTRIBUTING.md`) and integration tests.
+
+### Changed
+- Command Palette reduced to 11 commands; the rest moved to menus, title bars and right-click.
+- Notes store a one-way hash of the anchored line instead of the code; existing data is cleaned once on startup.
+- `devlogstudio.storagePath` is now machine-scoped (User settings only).
+- Errors in commands and event handlers are logged and reported instead of failing silently.
+
+### Fixed
+- Retention overwrote monthly summaries, losing earlier days of the month.
+- Memory could grow without limit on long days: terminal, task and debug events and per-file symbols are now capped.
 
 ---
 

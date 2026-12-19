@@ -34,6 +34,7 @@ export interface ProjectSummary {
   commits: string[];
   uncommittedFiles: string[];
   notes: string[];
+  nextSteps: string[];
   testRuns: number;
   testFailures: number;
   debugSessions: number;
@@ -57,6 +58,8 @@ const TEMPLATE_PLACEHOLDERS = [
   '{sessions}',
   '{linesAdded}',
   '{linesRemoved}',
+  '{nextSteps}',
+  '{uncommitted}',
 ];
 
 /**
@@ -112,6 +115,7 @@ export function summarizeProject(
   const branchSet = new Set<string>();
   const commitSet = new Set<string>();
   const noteSet = new Set<string>();
+  const nextStepMap = new Map<string, string>();
   let totalSessions = 0;
   let testRuns = 0;
   let testFailures = 0;
@@ -168,6 +172,14 @@ export function summarizeProject(
         if (evt.lastFailed || (typeof evt.exitCode === 'number' && evt.exitCode !== 0)) {
           testFailures += 1;
         }
+      }
+    }
+
+    // Open next steps are always collected; only the {nextSteps} template placeholder uses them.
+    for (const n of day.notes || []) {
+      if (n.kind === 'next' && n.text && n.text.trim()) {
+        if (n.done) nextStepMap.delete(n.id);
+        else nextStepMap.set(n.id, n.text.trim());
       }
     }
 
@@ -273,6 +285,7 @@ export function summarizeProject(
     commits: Array.from(commitSet),
     uncommittedFiles: project.uncommittedFiles || [],
     notes: Array.from(noteSet),
+    nextSteps: Array.from(nextStepMap.values()),
     testRuns,
     testFailures,
     debugSessions,
@@ -413,15 +426,20 @@ function formatUncommittedList(files: string[]): string {
 }
 
 function renderTemplate(template: string, s: ProjectSummary, dateLabel: string): string {
-  return template
-    .replace(/\{date\}/g, dateLabel)
-    .replace(/\{project\}/g, s.projectName)
-    .replace(/\{branch\}/g, s.branches.join(', ') || 'none')
-    .replace(/\{files\}/g, s.mainFiles.join(', ') || 'none')
-    .replace(/\{functions\}/g, s.functions.join(', ') || 'none')
-    .replace(/\{commits\}/g, s.commits.map((c) => `"${c}"`).join(', ') || 'none')
-    .replace(/\{activeTime\}/g, formatDuration(s.activeMs))
-    .replace(/\{sessions\}/g, String(s.sessions))
-    .replace(/\{linesAdded\}/g, String(s.linesAdded))
-    .replace(/\{linesRemoved\}/g, String(s.linesRemoved));
+  const values: Record<string, string> = {
+    date: dateLabel,
+    project: s.projectName,
+    branch: s.branches.join(', ') || 'none',
+    files: s.mainFiles.join(', ') || 'none',
+    functions: s.functions.join(', ') || 'none',
+    commits: s.commits.map((c) => `"${c}"`).join(', ') || 'none',
+    activeTime: formatDuration(s.activeMs),
+    sessions: String(s.sessions),
+    linesAdded: String(s.linesAdded),
+    linesRemoved: String(s.linesRemoved),
+    nextSteps: s.nextSteps.join('; ') || 'none',
+    uncommitted: s.uncommittedFiles.join(', ') || 'none',
+  };
+  // Single pass with a function replacer: values containing "$&" or "{date}" are inserted verbatim.
+  return template.replace(/\{(\w+)\}/g, (m, key: string) => (key in values ? values[key] : m));
 }
